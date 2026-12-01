@@ -23,6 +23,6 @@ A Term tab for planning children's after-school activities for a school term: en
 
 ## Links
 - Design: [2026-12-02-term-planner-design.md](../superpowers/specs/2026-12-02-term-planner-design.md)
-- Plan: —
+- Plan: [2026-12-02-feat-006-term-planner.md](../superpowers/plans/2026-12-02-feat-006-term-planner.md)
 - PR: —
 - Related: [FEAT-002](FEAT-002-accounts-family-sharing.md), [FEAT-004](FEAT-004-event-edit-form.md)
