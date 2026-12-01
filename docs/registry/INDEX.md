@@ -11,6 +11,7 @@ How to add items: [README.md](README.md)
 | [FEAT-003](FEAT-003-app-store-release.md) | Apple App Store release | In progress | High | 14/10/2026 | — |
 | [FEAT-004](FEAT-004-event-edit-form.md) | Event edit form | In testing | High | 13/10/2026 | — |
 | [FEAT-005](FEAT-005-morning-summary.md) | Morning summary notification | In testing | Medium | 14/10/2026 | — |
+| [FEAT-006](FEAT-006-term-planner.md) | School term planner | Approved | Medium | 02/12/2026 | — |
 
 ## Bugs
 
