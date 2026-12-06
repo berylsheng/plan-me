@@ -87,13 +87,13 @@ export function Block({ block, onPress, style, children, ...rest }: Props) {
         </Text>
         <Text style={[styles.initial, { color: text }]}>{block.child.name.slice(0, 1).toUpperCase()}</Text>
         {block.hasOthers ? <Text style={[styles.initial, { color: text }]}>⇄</Text> : null}
+        {clash ? <Text style={styles.clashLabel}>Clash</Text> : null}
       </View>
       {block.session.location ? (
         <Text style={[styles.location, { color: text }]} numberOfLines={1}>
           {block.session.location}
         </Text>
       ) : null}
-      {clash ? <Text style={styles.clashLabel}>Clash</Text> : null}
       {children}
     </Pressable>
   );

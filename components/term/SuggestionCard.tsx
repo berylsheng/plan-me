@@ -7,16 +7,16 @@ import type { Suggestion } from '@/lib/term/suggest';
 
 import { TextButton } from './TextButton';
 
-type Props = { suggestion: Suggestion; onAccept: () => void; onDismiss: () => void };
+type Props = { suggestion: Suggestion; onAccept: () => void; onDismiss: () => void; busy?: boolean };
 
 /** A move that would fix a clash, with Accept and ✕. */
-export function SuggestionCard({ suggestion, onAccept, onDismiss }: Props) {
+export function SuggestionCard({ suggestion, onAccept, onDismiss, busy = false }: Props) {
   const scheme = useColorScheme() ?? 'light';
   return (
     <View style={[styles.card, { borderColor: Colors[scheme].icon }]}>
       <Text style={[styles.text, { color: Colors[scheme].text }]}>{suggestion.text}</Text>
       <View style={styles.actions}>
-        <TextButton text="Accept" strong onPress={onAccept} />
+        <TextButton text="Accept" strong disabled={busy} onPress={onAccept} />
         <TextButton text="✕" label="Dismiss suggestion" onPress={onDismiss} />
       </View>
     </View>

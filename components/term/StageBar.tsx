@@ -23,10 +23,12 @@ type Props = {
   onConfirm: () => void;
   onWorkOutAgain: () => void;
   onReplan: (step: Step) => void;
+  /** A save is running: actions are off. */
+  busy?: boolean;
 };
 
 /** Where planning is up to, with Confirm, Work out again and a Re-plan menu for confirmed steps. */
-export function StageBar({ doc, onConfirm, onWorkOutAgain, onReplan }: Props) {
+export function StageBar({ doc, onConfirm, onWorkOutAgain, onReplan, busy = false }: Props) {
   const scheme = useColorScheme() ?? 'light';
   const [replanOpen, setReplanOpen] = useState(false);
   const step = currentStep(doc);
@@ -37,8 +39,8 @@ export function StageBar({ doc, onConfirm, onWorkOutAgain, onReplan }: Props) {
     <View style={styles.bar}>
       <Text style={[styles.status, { color: Colors[scheme].text }]}>{status}</Text>
       <View style={styles.actions}>
-        {step ? <TextButton text={`Confirm ${PRIORITY_LABEL[step.level]}`} strong onPress={onConfirm} /> : null}
-        {step ? <TextButton text="Work out again" onPress={onWorkOutAgain} /> : null}
+        {step ? <TextButton text={`Confirm ${PRIORITY_LABEL[step.level]}`} strong disabled={busy} onPress={onConfirm} /> : null}
+        {step ? <TextButton text="Work out again" disabled={busy} onPress={onWorkOutAgain} /> : null}
         {confirmed.length > 0 ? <TextButton text="Re-plan" onPress={() => setReplanOpen(open => !open)} /> : null}
       </View>
       {replanOpen && confirmed.length > 0 ? (
@@ -47,6 +49,7 @@ export function StageBar({ doc, onConfirm, onWorkOutAgain, onReplan }: Props) {
             <TextButton
               key={stepKey(s)}
               text={`Re-plan ${stepName(doc, s)}`}
+              disabled={busy}
               onPress={() => {
                 setReplanOpen(false);
                 onReplan(s);

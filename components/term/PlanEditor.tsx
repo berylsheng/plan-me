@@ -5,8 +5,10 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View
 import { Notice } from '@/components/auth/Notice';
 import { PrimaryButton } from '@/components/auth/PrimaryButton';
 import { BLUE } from '@/components/auth/styles';
+import { Colors } from '@/constants/theme';
 import { useFamily } from '@/context/FamilyProvider';
 import { useTermPlans } from '@/context/TermPlansProvider';
+import { useColorScheme } from '@/hooks/use-color-scheme';
 import { formatClock } from '@/lib/dates';
 import { newUuid } from '@/lib/events/ids';
 import { isEditable, nextColour, removeChild, removeGroup, upsertChild, upsertGroup } from '@/lib/term/doc';
@@ -36,9 +38,10 @@ function orderedChildren(doc: TermPlanDoc): Child[] {
 
 /** A full-screen line of text with a Back link, for a plan that is gone or unreadable. */
 export function Message({ text, onBack }: { text: string; onBack: () => void }) {
+  const colours = Colors[useColorScheme() ?? 'light'];
   return (
-    <View style={styles.centre}>
-      <Text style={styles.centreText}>{text}</Text>
+    <View style={[styles.centre, { backgroundColor: colours.background }]}>
+      <Text style={[styles.centreText, { color: colours.text }]}>{text}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} hitSlop={8}>
         <Text style={styles.linkStrong}>Back</Text>
       </Pressable>

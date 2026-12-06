@@ -8,7 +8,7 @@ import { sessionById } from '@/lib/term/doc';
 import type { Child, Group, Session, TermPlanDoc, TermPlanRecord } from '@/lib/term/types';
 import { fakePlan, fakeTermPlansValue } from '@/test-utils/fakeTermPlans';
 
-import { PlannerScreen } from '../PlannerScreen';
+import { CALENDAR_FAILED, PlannerScreen, swapPlacement } from '../PlannerScreen';
 
 const mockPlans = React.createContext<TermPlansValue | null>(null);
 jest.mock('@/context/TermPlansProvider', () => ({
@@ -77,20 +77,26 @@ function renderPlanner(plan: TermPlanRecord, overrides: Partial<TermPlansValue> 
   return value;
 }
 
+/** Opens the docked "Still to place" sheet. */
+const openTray = async () => fireEvent.press(await screen.findByRole('button', { name: /^Still to place/ }));
+
 const saved = (value: TermPlansValue, call = 0): TermPlanDoc =>
   (value.savePlan as jest.Mock).mock.calls[call][1] as TermPlanDoc;
 
 describe('Planner', () => {
   it('lists what is still to place', async () => {
     renderPlanner(planDoc({ groups: [ballet(1, [tue, thu, wed])] }));
-    expect(await screen.findByText('Still to place')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Still to place, 3 not placed' })).toBeTruthy();
+    expect(screen.queryByText('Ballet (Mia): pick 1 more of 3')).toBeNull();
+    await openTray();
     expect(screen.getByText('Ballet (Mia): pick 1 more of 3')).toBeTruthy();
     expect(screen.getByLabelText('Ballet, Mia, Wednesday 3:00 pm to 4:00 pm, Studio One')).toBeTruthy();
   });
 
   it('adds a tray session to the planner', async () => {
     const value = renderPlanner(planDoc({ groups: [ballet(1, [tue, thu])] }));
-    fireEvent.press(await screen.findByLabelText('Ballet, Mia, Thursday 5:00 pm to 6:00 pm, Studio One'));
+    await openTray();
+    fireEvent.press(screen.getByLabelText('Ballet, Mia, Thursday 5:00 pm to 6:00 pm, Studio One'));
     fireEvent.press(screen.getByRole('button', { name: 'Add to planner' }));
     await waitFor(() => expect(value.savePlan).toHaveBeenCalledTimes(1));
     expect(saved(value).placements.map(p => p.sessionId)).toEqual(['b2']);
@@ -223,6 +229,76 @@ describe('Planner', () => {
     fireEvent.press(await screen.findByRole('button', { name: 'Confirm High' }));
     expect(await screen.findByText("Couldn't save. Try again.")).toBeTruthy();
     expect(screen.getByText('Planning: High')).toBeTruthy();
+  });
+
+  it('says All placed when nothing is left', async () => {
+    renderPlanner(planDoc({ groups: [ballet(null, [tue])], placements: placed('b1') }));
+    expect(await screen.findByRole('button', { name: 'Still to place, All placed' })).toBeTruthy();
+  });
+
+  it('only offers swaps to sessions not already placed', async () => {
+    renderPlanner(planDoc({ groups: [ballet(2, [tue, thu, wed])], placements: placed('b1', 'b2') }));
+    fireEvent.press(await screen.findByLabelText('Ballet, Mia, Tuesday 4:00 pm to 5:00 pm, Studio One, has other times'));
+    fireEvent.press(screen.getByRole('button', { name: 'Swap to another time' }));
+    expect(screen.getByRole('button', { name: 'Swap to Wed 3:00 pm – 4:00 pm · Studio One' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Swap to Thu/ })).toBeNull();
+  });
+
+  it('does nothing when swapping to a session that is already placed', () => {
+    const doc = planDoc({ groups: [ballet(2, [tue, thu])], placements: placed('b1', 'b2') }).doc as TermPlanDoc;
+    expect(swapPlacement(doc, 'p-b1', 'b2', 'new')).toBeNull();
+    expect(swapPlacement(doc, 'p-b1', 'b1', 'new')).toBeNull();
+  });
+
+  it('keeps a dismissed suggestion hidden after another save in the same step', async () => {
+    const art: Group = {
+      id: 'art',
+      childId: 'mia',
+      name: 'Art',
+      priority: 'medium',
+      pick: null,
+      sessions: [session('a1', 1, '09:00', '10:00', 'Hall')],
+    };
+    const value = renderPlanner(
+      planDoc({
+        groups: [ballet(1, [tue, thu]), swimming, art],
+        placements: placed('b1', 'sw1'),
+        confirmed: [{ level: 'high', childId: null }],
+      }),
+    );
+    const text = 'Move Ballet (Mia) from Tue 4:00 pm to Thu 5:00 pm so Swimming fits';
+    expect(await screen.findByText(text)).toBeTruthy();
+    fireEvent.press(screen.getByRole('button', { name: 'Dismiss suggestion' }));
+    await openTray();
+    fireEvent.press(screen.getByLabelText('Art, Mia, Monday 9:00 am to 10:00 am, Hall'));
+    fireEvent.press(screen.getByRole('button', { name: 'Add to planner' }));
+    await waitFor(() => expect(value.savePlan).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('Planning: Medium')).toBeTruthy();
+    expect(screen.queryByText(text)).toBeNull();
+  });
+
+  it('turns the buttons off while a save runs', async () => {
+    let finish: (ok: boolean) => void = () => undefined;
+    const value = renderPlanner(planDoc({ groups: [ballet(null, [tue]), swimming], placements: placed('b1') }), {
+      savePlan: jest.fn(() => new Promise<boolean>(resolve => (finish = resolve))),
+    });
+    fireEvent.press(await screen.findByRole('button', { name: 'Confirm High' }));
+    expect(screen.getByRole('button', { name: 'Confirm High' })).toBeDisabled();
+    fireEvent.press(screen.getByRole('button', { name: 'Work out again' }));
+    expect(value.savePlan).toHaveBeenCalledTimes(1);
+    finish(true);
+    expect(await screen.findByText('Planning: Medium')).toBeTruthy();
+  });
+
+  it('says so when adding to the calendar throws', async () => {
+    renderPlanner(planDoc({ groups: [ballet(null, [tue])], placements: placed('b1') }), {
+      addToCalendar: jest.fn(async () => {
+        throw new Error('offline');
+      }),
+    });
+    fireEvent.press(await screen.findByRole('button', { name: 'Add to calendar' }));
+    fireEvent.press(screen.getByRole('button', { name: 'Add' }));
+    expect(await screen.findByText(CALENDAR_FAILED)).toBeTruthy();
   });
 
   it('says when the plan was deleted', async () => {

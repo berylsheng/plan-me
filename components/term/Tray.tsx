@@ -1,5 +1,5 @@
-import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { BLUE } from '@/components/auth/styles';
 import { Colors } from '@/constants/theme';
@@ -23,10 +23,16 @@ function groupLine(group: Group, child: Child, placedCount: number): string {
 
 type Props = { doc: TermPlanDoc; onSessionPress: (sessionId: string) => void };
 
-/** "Still to place": each group with a session not on the planner, and those sessions beneath it. */
+/**
+ * "Still to place", docked at the bottom of the planner. Collapsed it shows how many sessions are
+ * not placed; tapped open it takes about half the screen and lists each group with a session not on
+ * the planner, those sessions beneath it.
+ */
 export function Tray({ doc, onSessionPress }: Props) {
   const scheme = useColorScheme() ?? 'light';
   const colours = Colors[scheme];
+  const { height } = useWindowDimensions();
+  const [open, setOpen] = useState(false);
   const placed = placedSessionIds(doc);
   const children = new Map(doc.children.map(c => [c.id, c]));
   const groups = doc.groups.flatMap(group => {
@@ -34,39 +40,55 @@ export function Tray({ doc, onSessionPress }: Props) {
     const unplaced = group.sessions.filter(s => !placed.has(s.id));
     return child && unplaced.length > 0 ? [{ group, child, unplaced }] : [];
   });
+  const count = groups.reduce((sum, g) => sum + g.unplaced.length, 0);
+  const summary = count === 0 ? 'All placed' : `${count} not placed`;
 
   return (
-    <View style={styles.tray}>
-      <Text accessibilityRole="header" style={[styles.title, { color: colours.text }]}>
-        Still to place
-      </Text>
-      {groups.length === 0 ? <Text style={[styles.empty, { color: colours.icon }]}>Everything is on the planner.</Text> : null}
-      {groups.map(({ group, child, unplaced }) => (
-        <View key={group.id} style={styles.group}>
-          <Text style={[styles.groupLine, { color: colours.text }]}>
-            {groupLine(group, child, group.sessions.length - unplaced.length)}
-          </Text>
-          {unplaced.map(s => (
-            <Pressable
-              key={s.id}
-              accessibilityRole="button"
-              accessibilityLabel={spokenSession(group, child, s)}
-              onPress={() => onSessionPress(s.id)}
-              hitSlop={4}
-              style={styles.session}
-            >
-              <Text style={styles.sessionText}>{sessionTime(s)}</Text>
-            </Pressable>
+    <View style={[styles.tray, { backgroundColor: colours.background, borderTopColor: colours.icon }]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Still to place, ${summary}`}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(o => !o)}
+        style={styles.header}
+      >
+        <Text style={[styles.title, { color: colours.text }]}>Still to place</Text>
+        <Text style={[styles.summary, { color: colours.icon }]}>{`${summary} ${open ? '▾' : '▴'}`}</Text>
+      </Pressable>
+      {open ? (
+        <ScrollView style={{ maxHeight: height * 0.5 }} contentContainerStyle={styles.list}>
+          {groups.length === 0 ? <Text style={[styles.empty, { color: colours.icon }]}>Everything is on the planner.</Text> : null}
+          {groups.map(({ group, child, unplaced }) => (
+            <View key={group.id} style={styles.group}>
+              <Text style={[styles.groupLine, { color: colours.text }]}>
+                {groupLine(group, child, group.sessions.length - unplaced.length)}
+              </Text>
+              {unplaced.map(s => (
+                <Pressable
+                  key={s.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={spokenSession(group, child, s)}
+                  onPress={() => onSessionPress(s.id)}
+                  hitSlop={4}
+                  style={styles.session}
+                >
+                  <Text style={styles.sessionText}>{sessionTime(s)}</Text>
+                </Pressable>
+              ))}
+            </View>
           ))}
-        </View>
-      ))}
+        </ScrollView>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  tray: { paddingTop: 12 },
-  title: { fontSize: 16, fontWeight: '700', marginBottom: 4 },
+  tray: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 16 },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12 },
+  title: { fontSize: 16, fontWeight: '700' },
+  summary: { fontSize: 14 },
+  list: { paddingBottom: 16 },
   empty: { fontSize: 14 },
   group: { marginTop: 8 },
   groupLine: { fontSize: 15, fontWeight: '600' },
