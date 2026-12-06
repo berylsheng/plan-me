@@ -95,7 +95,9 @@ lib/
   events/store.ts       AsyncStorage read/write (built, Plan 4)
   events/pull.ts        Full re-fetch from server (built, Plan 4)
   events/merge.ts       Merge server rows into cache (built, Plan 4)
-  events/syncEngine.ts  One user's local-first sync: outbox, pull, Realtime, retries (built, Plan 4)
+  events/syncEngine.ts  Local-first sync of one table (events by default): outbox, pull, Realtime, retries (built, Plan 4; generic since FEAT-006)
+  sync/adapter.ts       SyncAdapter: one synced table's name, columns, storage keys and row/record conversions (built, FEAT-006)
+  events/adapter.ts     Events adapter; keys planme:events|outbox|sync:<userId> (built, FEAT-006)
   events/repeat.ts      Repeat rules and date generation (built, FEAT-004)
   events/editForm.ts    Form-to-event and event-to-form conversion (built, FEAT-004)
   notifications/        Morning summary text, 14-day schedule, setting, expo-notifications wrapper (built, FEAT-005)
@@ -109,8 +111,6 @@ lib/
   family/messages.ts    Messages for family and profile actions (built, Plan 6)
   profile/avatars.ts    Upload, replace, sign and delete profile photos (built, Plan 6)
   profile/pickAvatar.ts Photo picker, square crop, 256 × 256 JPEG (built, Plan 6)
-  sync/adapter.ts       SyncAdapter: one synced table's name, columns, storage keys and row/record conversions (built, FEAT-006)
-  events/adapter.ts     Events adapter; keys planme:events|outbox|sync:<userId> (built, FEAT-006)
   term/types.ts         Term plan document: children, groups, sessions, placements, confirmations (built, FEAT-006)
   term/doc.ts           Doc validation and pure edits (place, unplace, replace, upsert/remove) (built, FEAT-006)
   term/rows.ts          term_plans row type and conversions (built, FEAT-006)
@@ -147,7 +147,7 @@ app/(tabs)/term.tsx                       Term tab: list of term plans (built, F
 app/term/new.tsx                          New term plan (built, FEAT-006)
 app/term/[id]/index.tsx                   Plan editor: dates, children, groups, sessions (built, FEAT-006)
 app/term/[id]/planner.tsx                 Planner week view (built, FEAT-006)
-components/term/                          PlanList, NewPlanForm, PlanEditor, ChildForm, GroupForm, SessionRow, PlannerScreen, WeekGrid, Block, BlockMenu, Tray, StageBar, SuggestionCard, DragLayer, useDragDrop (built, FEAT-006)
+components/term/                          PlanList, NewPlanForm, PlanEditor, ChildForm, GroupForm, SessionRow, PlannerScreen, WeekGrid, Block, BlockMenu, Tray, StageBar, SuggestionCard, DragLayer, TextButton, useDragDrop (built, FEAT-006)
 supabase/
   migrations/*.sql      Schema, RLS policies, triggers, RPC functions
   tests/*.sql           pgTAP policy tests
@@ -162,6 +162,12 @@ flowchart LR
   Sync --> Cache[(AsyncStorage: events + outbox per user)]
   Sync <-->|INSERT creates, UPDATE edits/deletes, full re-fetch| PG[(Supabase Postgres + RLS)]
   PG -->|Realtime changes| Sync
+  UI --> TP[TermPlansProvider]
+  TP --> TSync[syncEngine + termPlansAdapter]
+  TSync --> TCache[(AsyncStorage: term plans + outbox per user)]
+  TSync <-->|term_plans| PG
+  PG -->|Realtime changes| TSync
+  TP -->|Add to calendar: one apply| EP
   Auth[AuthProvider] <--> SA[Supabase Auth]
 ```
 
