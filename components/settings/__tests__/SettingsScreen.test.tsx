@@ -18,6 +18,10 @@ import { memoryStorage } from '@/test-utils/memoryStorage';
 import { SettingsScreen } from '../SettingsScreen';
 
 jest.mock('@/lib/profile/pickAvatar', () => ({ pickAvatar: jest.fn() }));
+// Sign out counts unsynced term plan changes; none here.
+jest.mock('@/context/TermPlansProvider', () => ({
+  useTermPlans: () => ({ status: { state: 'idle', pending: 0, lastSyncedAt: null } }),
+}));
 
 function renderSettings() {
   renderRouter(

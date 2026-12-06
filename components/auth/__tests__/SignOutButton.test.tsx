@@ -13,6 +13,12 @@ import { memoryStorage } from '@/test-utils/memoryStorage';
 
 import { SignOutButton } from '../SignOutButton';
 
+// Term plans keep their own queue of unsynced changes; the warning counts those too.
+const mockTermPending = { value: 0 };
+jest.mock('@/context/TermPlansProvider', () => ({
+  useTermPlans: () => ({ status: { state: 'idle', pending: mockTermPending.value, lastSyncedAt: null } }),
+}));
+
 class FakeEngine implements SyncEngineLike {
   static last: FakeEngine | null = null;
   pending = 0;
@@ -56,6 +62,7 @@ function renderButton(fake = fakeAuthClient(fakeSession()), pending = 0) {
 
 beforeEach(async () => {
   FakeEngine.last = null;
+  mockTermPending.value = 0;
   await AsyncStorage.clear();
   jest.restoreAllMocks();
 });
@@ -83,6 +90,33 @@ describe('SignOutButton', () => {
     const buttons = alert.mock.calls[0][2] as AlertButton[];
     buttons.find(b => b.text === 'Sign out')?.onPress?.();
     await waitFor(() => expect(fake.auth.signOut).toHaveBeenCalled());
+  });
+
+  it('counts unsynced term plan changes in the warning', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockTermPending.value = 1;
+    renderButton(fakeAuthClient(fakeSession()), 2);
+    await waitFor(() => expect(FakeEngine.last).not.toBeNull());
+    fireEvent.press(screen.getByRole('button', { name: 'Sign out' }));
+    expect(alert).toHaveBeenCalledWith(
+      'Sign out?',
+      "3 changes haven't synced yet. Signing out deletes them from this phone.",
+      expect.any(Array),
+    );
+  });
+
+  it('warns when only a term plan change has not synced', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockTermPending.value = 1;
+    const fake = renderButton();
+    await waitFor(() => expect(FakeEngine.last).not.toBeNull());
+    fireEvent.press(screen.getByRole('button', { name: 'Sign out' }));
+    expect(alert).toHaveBeenCalledWith(
+      'Sign out?',
+      "1 change hasn't synced yet. Signing out deletes it from this phone.",
+      expect.any(Array),
+    );
+    expect(fake.auth.signOut).not.toHaveBeenCalled();
   });
 
   it('is disabled while status is loading', async () => {
