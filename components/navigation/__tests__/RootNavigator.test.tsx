@@ -40,6 +40,9 @@ function renderApp(fake: ReturnType<typeof fakeAuthClient>, initialUrl = '/') {
       'settings/password': stub('Password screen'),
       'settings/delete-account': stub('Delete account screen'),
       'event/[id]/edit': stub('Edit screen'),
+      'term/new': stub('New term plan screen'),
+      'term/[id]/index': stub('Term plan screen'),
+      'term/[id]/planner': stub('Planner screen'),
     },
     { initialUrl },
   );

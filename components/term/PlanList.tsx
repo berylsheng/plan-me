@@ -21,6 +21,9 @@ import { SAVE_FAILED, TERMS } from './NewPlanForm';
 
 const termName = (plan: { year: number; term: number }) => `Term ${plan.term} ${plan.year}`;
 
+/** A new plan is shared when in a family, so it waits until the family is known. */
+const FAMILY_LOADING = 'Loading your family…';
+
 function statusText(doc: TermPlanDoc): string {
   if (!doc.started) return 'Not started';
   return currentStep(doc) ? 'Planning' : 'Planned';
@@ -55,13 +58,15 @@ type Open = { id: string; kind: 'menu' | 'copy' | 'delete' };
 
 export function PlanList() {
   const { plans, status } = useTermPlans();
+  const { loading: familyLoading } = useFamily();
   const [open, setOpen] = useState<Open | null>(null);
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <Text accessibilityRole="header" style={styles.title}>
         Term plans
       </Text>
-      <PrimaryButton title="New term plan" onPress={() => router.push('/term/new')} />
+      <PrimaryButton title="New term plan" onPress={() => router.push('/term/new')} disabled={familyLoading} />
+      {familyLoading ? <Text style={styles.hint}>{FAMILY_LOADING}</Text> : null}
       {plans.length === 0 ? (
         status.state === 'loading' ? (
           <ActivityIndicator accessibilityLabel="Loading" color={BLUE} style={styles.empty} />
@@ -113,16 +118,26 @@ function PlanRow({ plan, open, onOpen }: RowProps) {
   );
 }
 
-function Action({ label, onPress, danger = false, strong = false }: { label: string; onPress: () => void; danger?: boolean; strong?: boolean }) {
+type ActionProps = { label: string; onPress: () => void; danger?: boolean; strong?: boolean; disabled?: boolean };
+
+function Action({ label, onPress, danger = false, strong = false, disabled = false }: ActionProps) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles.action}>
-      <Text style={[styles.actionText, danger && styles.danger, strong && styles.strong]}>{label}</Text>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={styles.action}
+    >
+      <Text style={[styles.actionText, danger && styles.danger, strong && styles.strong, disabled && styles.disabled]}>{label}</Text>
     </Pressable>
   );
 }
 
 function CopyPanel({ plan, onClose }: { plan: TermPlanRecord & { doc: TermPlanDoc }; onClose: () => void }) {
   const { createPlan } = useTermPlans();
+  const { loading: familyLoading } = useFamily();
   const [target, setTarget] = useState(() => nextTerm(plan.year, plan.term));
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -159,7 +174,8 @@ function CopyPanel({ plan, onClose }: { plan: TermPlanRecord & { doc: TermPlanDo
           <Chip key={t} label={`Term ${t}`} selected={target.term === t} onPress={() => setTarget(s => ({ ...s, term: t }))} />
         ))}
       </View>
-      <Action label="Copy" strong onPress={() => (busy ? undefined : void copy())} />
+      {familyLoading ? <Text style={styles.hint}>{FAMILY_LOADING}</Text> : null}
+      <Action label="Copy" strong disabled={familyLoading} onPress={() => (busy ? undefined : void copy())} />
       <Action label="Cancel" onPress={onClose} />
     </View>
   );
@@ -229,4 +245,6 @@ const styles = StyleSheet.create({
   actionText: { fontSize: 16, color: BLUE },
   danger: { color: '#dc3545' },
   strong: { fontWeight: '700' },
+  disabled: { color: '#999' },
+  hint: { marginTop: 8, color: '#777', fontSize: 14 },
 });

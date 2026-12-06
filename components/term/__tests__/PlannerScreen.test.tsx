@@ -4,6 +4,8 @@ import { renderRouter } from 'expo-router/testing-library';
 import React, { useState } from 'react';
 
 import type { TermPlansValue } from '@/context/TermPlansProvider';
+import type { EventRecord } from '@/lib/events/rows';
+import { planCalendar } from '@/lib/term/calendarSync';
 import { sessionById } from '@/lib/term/doc';
 import type { Child, Group, Session, TermPlanDoc, TermPlanRecord } from '@/lib/term/types';
 import { fakePlan, fakeTermPlansValue } from '@/test-utils/fakeTermPlans';
@@ -31,6 +33,16 @@ const mockPlans = React.createContext<TermPlansValue | null>(null);
 jest.mock('@/context/TermPlansProvider', () => ({
   useTermPlans: () => require('react').useContext(mockPlans),
 }));
+
+// The calendar sheet counts what Add to calendar would change in the events on this phone.
+let mockEventRecords: Record<string, EventRecord> = {};
+jest.mock('@/context/EventsProvider', () => ({ useEvents: () => ({ records: mockEventRecords }) }));
+jest.mock('@/context/AuthProvider', () => ({ useAuth: () => ({ user: { id: 'user-1' } }) }));
+jest.mock('@/context/FamilyProvider', () => ({ useFamily: () => ({ family: null }) }));
+
+beforeEach(() => {
+  mockEventRecords = {};
+});
 
 const mia: Child = { id: 'mia', name: 'Mia', tag: 'MIA', colour: 0 };
 
@@ -221,11 +233,52 @@ describe('Planner', () => {
       { addToCalendar: jest.fn(async () => ({ ok: true as const, added: 5, removed: 1 })) },
     );
     fireEvent.press(await screen.findByRole('button', { name: 'Add to calendar' }));
-    expect(screen.getByText('Add 2 sessions to the calendar?')).toBeTruthy();
+    // Term 2 2027 has ten Tuesdays: two Tuesday sessions make 20 events.
+    expect(screen.getByText('Add 20 events to the calendar?')).toBeTruthy();
     expect(screen.getByText('1 clash still on the plan. Add anyway?')).toBeTruthy();
     fireEvent.press(screen.getByRole('button', { name: 'Add' }));
-    expect(await screen.findByText('Added 5, removed 1.')).toBeTruthy();
+    expect(await screen.findByText('Added 5 events and removed 1.')).toBeTruthy();
     expect(value.addToCalendar).toHaveBeenCalledWith('p1');
+  });
+
+  describe('once the plan is on the calendar', () => {
+    /** Ballet on Tuesdays, already added: its link and its ten events on this phone. */
+    const added = () => {
+      const plan = planDoc({ groups: [ballet(null, [tue, thu])], placements: placed('b1') }) as TermPlanRecord & { doc: TermPlanDoc };
+      const made = planCalendar(plan, {}, 'user-1', false);
+      mockEventRecords = Object.fromEntries(made.changes.create.map(r => [r.id, r]));
+      return { ...plan.doc, synced: made.synced };
+    };
+
+    it('counts the events it would add and remove', async () => {
+      const doc = added();
+      renderPlanner(planDoc({ ...doc, placements: placed('b2') }));
+      fireEvent.press(await screen.findByRole('button', { name: 'Add to calendar' }));
+      expect(screen.getByText('Add 10 events and remove 10 from the calendar?')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Add' })).toBeTruthy();
+    });
+
+    it('says when it would only remove events', async () => {
+      const doc = added();
+      renderPlanner(planDoc({ ...doc, placements: [] }), {
+        addToCalendar: jest.fn(async () => ({ ok: true as const, added: 0, removed: 10 })),
+      });
+      fireEvent.press(await screen.findByRole('button', { name: 'Add to calendar' }));
+      expect(screen.getByText('Remove 10 events from the calendar?')).toBeTruthy();
+      fireEvent.press(screen.getByRole('button', { name: 'Remove' }));
+      expect(await screen.findByText('Removed 10 events.')).toBeTruthy();
+    });
+
+    it('says when the calendar is already up to date, with nothing to press', async () => {
+      const doc = added();
+      const value = renderPlanner(planDoc(doc));
+      fireEvent.press(await screen.findByRole('button', { name: 'Add to calendar' }));
+      expect(screen.getByText('The calendar is already up to date.')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
+      fireEvent.press(screen.getByRole('button', { name: 'OK' }));
+      expect(screen.queryByText('The calendar is already up to date.')).toBeNull();
+      expect(value.addToCalendar).not.toHaveBeenCalled();
+    });
   });
 
   it('shows the calendar error message', async () => {
@@ -233,7 +286,7 @@ describe('Planner', () => {
       addToCalendar: jest.fn(async () => ({ ok: false as const, message: 'Calendar is busy.' })),
     });
     fireEvent.press(await screen.findByRole('button', { name: 'Add to calendar' }));
-    expect(screen.getByText('Add 1 session to the calendar?')).toBeTruthy();
+    expect(screen.getByText('Add 10 events to the calendar?')).toBeTruthy();
     expect(screen.queryByText(/still on the plan/)).toBeNull();
     fireEvent.press(screen.getByRole('button', { name: 'Add' }));
     expect(await screen.findByText('Calendar is busy.')).toBeTruthy();

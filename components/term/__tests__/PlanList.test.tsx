@@ -40,12 +40,12 @@ function PlanStub() {
   return <Text>{`Plan ${id}`}</Text>;
 }
 
-function renderList(value: TermPlansValue) {
+function renderList(value: TermPlansValue, family = fakeFamilyValue()) {
   mockTermPlans = value;
   renderRouter(
     {
       _layout: () => (
-        <FamilyContext.Provider value={fakeFamilyValue()}>
+        <FamilyContext.Provider value={family}>
           <Slot />
         </FamilyContext.Provider>
       ),
@@ -127,6 +127,21 @@ describe('Term plan list', () => {
       }),
     );
     expect(await screen.findByText('Plan new-plan')).toBeTruthy();
+  });
+
+  it('waits for the family before making or copying a plan, so its sharing is right', async () => {
+    const value = fakeTermPlansValue({ plans: [fakePlan('p1', 2027, 4, twoKids)] });
+    renderList(value, fakeFamilyValue({ loading: true, family: null }));
+    const newPlan = await screen.findByRole('button', { name: 'New term plan' });
+    expect(newPlan).toBeDisabled();
+    expect(screen.getByText('Loading your family…')).toBeTruthy();
+    fireEvent.press(screen.getByRole('button', { name: 'More for Term 4 2027' }));
+    fireEvent.press(screen.getByRole('button', { name: 'Copy to new term' }));
+    const copy = screen.getByRole('button', { name: 'Copy' });
+    expect(copy).toBeDisabled();
+    fireEvent.press(copy);
+    expect(value.createPlan).not.toHaveBeenCalled();
+    expect(screen.getAllByText('Loading your family…').length).toBe(2);
   });
 
   it('deletes a plan after asking', async () => {

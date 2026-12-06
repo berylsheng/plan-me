@@ -6,10 +6,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Notice } from '@/components/auth/Notice';
 import { BLUE } from '@/components/auth/styles';
 import { Colors } from '@/constants/theme';
+import { useAuth } from '@/context/AuthProvider';
+import { useEvents } from '@/context/EventsProvider';
+import { useFamily } from '@/context/FamilyProvider';
 import { useTermPlans } from '@/context/TermPlansProvider';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { newUuid } from '@/lib/events/ids';
-import { firstDateOn } from '@/lib/term/calendarSync';
+import { planCalendar } from '@/lib/term/calendarSync';
 import { isEditable, place, placedSessionIds, replace, sessionById, unplace } from '@/lib/term/doc';
 import { acceptSuggestion, confirmStep, currentStep, groupsOf, movableGroupsFor, replan, workOutAgain, type Step } from '@/lib/term/stages';
 import { suggest, type Suggestion } from '@/lib/term/suggest';
@@ -36,6 +39,26 @@ type Note = { tone: 'error' | 'info'; text: string };
 const suggestionKey = (s: Suggestion) => `${s.placementId}>${s.toSessionId}`;
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+const UP_TO_DATE = 'The calendar is already up to date.';
+
+/** The calendar sheet's question for what Add to calendar would change, or null when nothing would. */
+function calendarQuestion(added: number, removed: number): string | null {
+  const events = (n: number) => plural(n, 'event', 'events');
+  if (added > 0 && removed > 0) return `Add ${events(added)} and remove ${removed} from the calendar?`;
+  if (added > 0) return `Add ${events(added)} to the calendar?`;
+  if (removed > 0) return `Remove ${events(removed)} from the calendar?`;
+  return null;
+}
+
+/** What Add to calendar did, in the same unit as the question. */
+function calendarResult(added: number, removed: number): string {
+  const events = (n: number) => plural(n, 'event', 'events');
+  if (added > 0 && removed > 0) return `Added ${events(added)} and removed ${removed}.`;
+  if (added > 0) return `Added ${events(added)}.`;
+  if (removed > 0) return `Removed ${events(removed)}.`;
+  return UP_TO_DATE;
+}
 
 /** The least space below a sheet's last button; more where the home indicator needs it. */
 const SHEET_BOTTOM = 32;
@@ -94,6 +117,9 @@ export function PlannerScreen() {
 /** The week view of a plan: stages, suggestions and the grid, with the tray and notes docked below. */
 function Planner({ plan }: { plan: TermPlanRecord & { doc: TermPlanDoc } }) {
   const { savePlan, addToCalendar } = useTermPlans();
+  const { records: eventRecords } = useEvents();
+  const { user } = useAuth();
+  const { family } = useFamily();
   const colours = Colors[useColorScheme() ?? 'light'];
   const insets = useSafeAreaInsets();
   const [panel, setPanel] = useState<Panel>(null);
@@ -164,17 +190,16 @@ function Planner({ plan }: { plan: TermPlanRecord & { doc: TermPlanDoc } }) {
       closeIfStill(from);
       setNote(
         result.ok
-          ? { tone: 'info', text: `Added ${result.added}, removed ${result.removed}.` }
+          ? { tone: 'info', text: calendarResult(result.added, result.removed) }
           : { tone: 'error', text: result.message },
       );
     });
   };
 
   const sessions = sessionById(doc);
-  const toAdd = doc.placements.filter(p => {
-    const entry = sessions.get(p.sessionId);
-    return entry !== undefined && firstDateOn(doc.startDate, doc.endDate, entry.session.weekday) !== null;
-  }).length;
+  // Only worked out while the sheet is open: it's what Add to calendar would change now.
+  const preview = panel?.kind === 'calendar' ? planCalendar(plan, eventRecords, user?.id ?? '', family !== null) : null;
+  const question = preview ? calendarQuestion(preview.added, preview.removed) : null;
   const clashes = placedProblems(doc).filter(p => p.kind === 'clash').length;
   const trayEntry = panel?.kind === 'tray' ? sessions.get(panel.sessionId) : undefined;
   const close = () => setPanel(null);
@@ -272,16 +297,16 @@ function Planner({ plan }: { plan: TermPlanRecord & { doc: TermPlanDoc } }) {
 
       {panel?.kind === 'calendar' ? (
         <Sheet onClose={close}>
-          <Text style={[styles.panelTitle, { color: colours.text }]}>
-            {`Add ${plural(toAdd, 'session', 'sessions')} to the calendar?`}
-          </Text>
-          {clashes > 0 ? (
+          <Text style={[styles.panelTitle, { color: colours.text }]}>{question ?? UP_TO_DATE}</Text>
+          {question && preview && preview.added > 0 && clashes > 0 ? (
             <Text style={[styles.warning, { color: colours.text }]}>
               {`${plural(clashes, 'clash', 'clashes')} still on the plan. Add anyway?`}
             </Text>
           ) : null}
-          <TextButton text="Add" strong disabled={busy} onPress={() => void runAddToCalendar()} />
-          <TextButton text="Cancel" onPress={close} />
+          {question && preview ? (
+            <TextButton text={preview.added > 0 ? 'Add' : 'Remove'} strong disabled={busy} onPress={() => void runAddToCalendar()} />
+          ) : null}
+          <TextButton text={question ? 'Cancel' : 'OK'} onPress={close} />
         </Sheet>
       ) : null}
     </View>
