@@ -19,6 +19,7 @@ const MAPPING = {
   'chevron.left.forwardslash.chevron.right': 'code',
   'chevron.right': 'chevron-right',
   'person.2.fill': 'group',
+  'calendar.badge.clock': 'event-note',
 } as IconMapping;
 
 /**
