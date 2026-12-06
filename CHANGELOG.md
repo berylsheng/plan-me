@@ -15,6 +15,7 @@ Dates are dd/mm/yyyy (NZ time). Nothing has been released to the App Store yet.
 - FEAT-005: A morning summary notification of the day's events, set in Settings.
 - CHG-005: App Store set-up (name, bundle ID, iPhone only), EAS build profiles and a manual release pipeline.
 - CHG-006: Privacy policy and support pages, published with GitHub Pages.
+- FEAT-006: A Term tab for planning children's after-school activities by priority, with clash and gap checks, suggestions, drag and drop, and Add to calendar. Plans are shared with the family and work offline.
 
 ### Fixed
 - BUG-002: Removed the Expo template screens, components, images and reset script.

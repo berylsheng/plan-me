@@ -3,10 +3,10 @@
 | Field | Value |
 |---|---|
 | Type | Feature |
-| Status | Approved |
+| Status | In testing |
 | Priority | Medium |
 | Created | 02/12/2026 |
-| Updated | 02/12/2026 |
+| Updated | 07/12/2026 |
 | Released in | — |
 
 ## Summary
@@ -26,3 +26,9 @@ A Term tab for planning children's after-school activities for a school term: en
 - Plan: [2026-12-02-feat-006-term-planner.md](../superpowers/plans/2026-12-02-feat-006-term-planner.md)
 - PR: —
 - Related: [FEAT-002](FEAT-002-accounts-family-sharing.md), [FEAT-004](FEAT-004-event-edit-form.md)
+
+## Testing notes
+- Jest unit and component tests, typecheck and lint pass locally.
+- The pgTAP tests (`supabase/tests/database/006-term-plans.test.sql`) and the sync integration test (`lib/term/__tests__/syncEngine.integration.test.ts`) haven't run locally: this machine has no Docker or Supabase CLI. They will run in CI.
+- Drag and drop needs a check on a device (long press, dragging between the tray and the planner, dropping onto a block, scrolling while dragging).
+- The `term_plans` migration reaches prod only through the release workflow.
