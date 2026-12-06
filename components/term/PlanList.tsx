@@ -170,7 +170,7 @@ function DeletePanel({ plan, onClose }: { plan: TermPlanRecord; onClose: () => v
   const { records, saveEventChanges } = useEvents();
   const { user } = useAuth();
   const { family } = useFamily();
-  const hasEvents = isEditable(plan) && Object.keys(plan.doc.synced).length > 0;
+  const hasEvents = isEditable(plan) && Object.values(plan.doc.synced).some(link => link.fingerprint !== '');
   const [alsoEvents, setAlsoEvents] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

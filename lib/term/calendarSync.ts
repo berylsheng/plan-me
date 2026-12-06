@@ -4,7 +4,7 @@ import type { EventChanges } from '../events/syncEngine';
 import { sessionById } from './doc';
 import { problems, toSlot, type Slot } from './evaluate';
 import { TERM_NAMESPACE, uuidV5 } from './uuidv5';
-import type { Placement, TermPlanDoc, TermPlanRecord, Weekday } from './types';
+import type { Placement, SyncLink, TermPlanDoc, TermPlanRecord, Weekday } from './types';
 
 const MAX_TITLE = 200;
 
@@ -51,6 +51,47 @@ export function fingerprint(doc: TermPlanDoc, placement: Placement, visibility: 
   ]);
 }
 
+/** What a series' events looked like when the plan made them, read back from its fingerprint. */
+type MadeAs = Pick<EventRecord, 'name' | 'startTime' | 'endTime' | 'visibility'> & { people: string[] };
+
+function madeAs(print: string): MadeAs | null {
+  let parts: unknown;
+  try {
+    parts = JSON.parse(print);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parts) || parts.length !== 9) return null;
+  const [, start, end, location, groupName, tag, , , visibility] = parts;
+  if (![start, end, location, groupName, tag, visibility].every((v) => typeof v === 'string')) return null;
+  return {
+    name: eventTitle(groupName, location),
+    startTime: start,
+    endTime: end,
+    people: [tag],
+    visibility: visibility as Visibility,
+  };
+}
+
+/**
+ * True only for an event still exactly as the plan made it for this link. An occurrence the user
+ * edited on Home (its name, time, people or who sees it) counts as theirs, even if it kept the
+ * series id, and so does any event whose id the plan wouldn't have made for its date.
+ */
+function isUntouched(record: EventRecord, link: SyncLink, made: MadeAs | null): boolean {
+  if (!made || record.occurrenceId !== link.seriesId) return false;
+  if (record.id !== uuidV5(`${link.seriesId}/${record.dateKey}`, TERM_NAMESPACE)) return false;
+  const people = record.people ?? [];
+  return (
+    record.name === made.name &&
+    record.startTime === made.startTime &&
+    record.endTime === made.endTime &&
+    record.visibility === made.visibility &&
+    people.length === made.people.length &&
+    people.every((tag, i) => tag === made.people[i])
+  );
+}
+
 export type CalendarPlan = {
   changes: EventChanges;
   synced: TermPlanDoc['synced'];
@@ -63,8 +104,10 @@ export type CalendarPlan = {
 
 /**
  * The calendar changes that bring the plan's events in step with its placements (spec 5).
- * Ids depend only on the plan, so two phones make the same rows. Only events still in a series
- * the plan made are removed; nothing is ever updated.
+ * Ids depend only on the plan, so two phones make the same rows, and each new series id is chained
+ * from the one before, so an id is never made twice. Only events still exactly as the plan made
+ * them are removed; nothing is ever updated. A stale series with none of its events on this phone
+ * (not loaded yet, or offline) keeps its link, so the next run tries again.
  */
 export function planCalendar(
   plan: TermPlanRecord & { doc: TermPlanDoc },
@@ -77,11 +120,14 @@ export function planCalendar(
   const sessions = sessionById(doc);
   const synced: TermPlanDoc['synced'] = {};
   const create: EventRecord[] = [];
-  const staleSeries = new Set<string>();
   const current = new Set(doc.placements.map((p) => p.id));
+  /** Links whose series is to go, by the key to keep them under if none of their events are here. */
+  const stale = new Map<string, SyncLink>();
+  /** Placements whose session has no date in the term, by their link. */
+  const dateless = new Map<SyncLink, string>();
 
-  for (const [placementId, link] of Object.entries(doc.synced)) {
-    if (!current.has(placementId)) staleSeries.add(link.seriesId);
+  for (const [key, link] of Object.entries(doc.synced)) {
+    if (!current.has(key)) stale.set(key, link);
   }
 
   for (const placement of doc.placements) {
@@ -89,14 +135,17 @@ export function planCalendar(
     const found = sessions.get(placement.sessionId);
     const first = found ? firstDateOn(doc.startDate, doc.endDate, found.session.weekday) : null;
     if (!found || !first) {
-      if (old) staleSeries.add(old.seriesId);
+      if (old) dateless.set(old, placement.id);
       continue;
     }
     const print = fingerprint(doc, placement, visibility);
-    const seriesId = uuidV5(`${plan.id}/${placement.id}/${print}`, TERM_NAMESPACE);
+    if (old && old.fingerprint === print) {
+      synced[placement.id] = old;
+      continue;
+    }
+    const seriesId = uuidV5(`${plan.id}/${placement.id}/${print}/${old?.seriesId ?? ''}`, TERM_NAMESPACE);
     synced[placement.id] = { seriesId, fingerprint: print };
-    if (old && old.seriesId === seriesId && old.fingerprint === print) continue;
-    if (old) staleSeries.add(old.seriesId);
+    if (old) stale.set(old.seriesId, old);
 
     const { session, group, child } = found;
     const repeat: RepeatRule = { every: 1, unit: 'week', until: doc.endDate };
@@ -121,10 +170,23 @@ export function planCalendar(
     }
   }
 
-  const remove = Object.values(records)
-    .filter((r) => r.occurrenceId !== undefined && staleSeries.has(r.occurrenceId))
-    .map((r) => r.id)
-    .sort();
+  const all = Object.values(records);
+  const removing = new Set<string>();
+  const clear = (link: SyncLink): boolean => {
+    const series = all.filter((r) => r.occurrenceId === link.seriesId);
+    const made = madeAs(link.fingerprint);
+    for (const r of series) if (isUntouched(r, link, made)) removing.add(r.id);
+    return series.length > 0;
+  };
+  for (const [key, link] of stale) {
+    if (!clear(link)) synced[key] = link;
+  }
+  for (const [link, placementId] of dateless) {
+    // Cleared: keep the series id with no fingerprint, so a date coming back chains a new id.
+    // Nothing here yet: keep the link as it is, to try again (or to stay as it is if the date comes back).
+    synced[placementId] = link.fingerprint !== '' && clear(link) ? { seriesId: link.seriesId, fingerprint: '' } : link;
+  }
+  const remove = [...removing].sort();
 
   const slots: Slot[] = [];
   for (const placement of doc.placements) {

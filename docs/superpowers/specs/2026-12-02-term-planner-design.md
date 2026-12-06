@@ -127,11 +127,11 @@ For each placed session it makes a weekly repeating event series:
 
 The plan remembers `sessionId → seriesId`. Pressing it again brings the calendar in step:
 - New placement → create its series.
-- Placement removed → delete its series' events. *(Call made in review:)* an occurrence the user has since edited on Home has left the series (the edit form clears or replaces its series id), so it counts as the user's own event and is kept.
+- Placement removed → delete its series' events. *(Call made in review:)* an occurrence the user has since edited on Home counts as the user's own event and is kept. Only an event still exactly as the plan made it (its plan-made id for that date, and the name, times, people and visibility the old fingerprint gives) is removed, because an edit that keeps the date also keeps the series id. A stale series with none of its events on the phone yet keeps its link, so the next press tries again.
 - Placement whose session, child tag, term dates or title changed → delete and recreate its series.
 - Unchanged → left alone, so single occurrences the user deleted (e.g. on a public holiday) stay deleted.
 
-*(Call made in review:)* series and event ids are deterministic — UUIDv5 from plan id, session id, fingerprint (and the date, for each event) — so two phones pressing Add to calendar for the same plan write the same rows instead of duplicate series. A create that finds its row already there counts as done, not refused.
+*(Call made in review:)* series and event ids are deterministic — UUIDv5 from plan id, placement id, fingerprint and the placement's previous series id (and the date, for each event), so an id is never made twice even when a session changes back — so two phones pressing Add to calendar for the same plan write the same rows instead of duplicate series. A create that finds its row already there counts as done, not refused.
 
 All of this is one `apply(changes)` through the events sync engine. Events not made by the plan are never touched. Deleting a plan asks whether to also remove its calendar events.
 

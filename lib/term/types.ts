@@ -45,7 +45,7 @@ export type TermPlanDoc = {
   started: boolean;
   confirmed: Confirmation[];
   childOrder: string[];
-  /** Keyed by placement id. */
+  /** Keyed by placement id. A link whose series is still to be removed (its events not on this phone yet) is kept under its series id. */
   synced: Record<string, SyncLink>;
 };
 

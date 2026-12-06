@@ -7,7 +7,8 @@ import { Text } from 'react-native';
 import type { TermPlansValue } from '@/context/TermPlansProvider';
 import { FamilyContext } from '@/context/FamilyProvider';
 import type { EventRecord } from '@/lib/events/rows';
-import type { Child, Group, TermPlanDoc } from '@/lib/term/types';
+import { planCalendar } from '@/lib/term/calendarSync';
+import type { Child, Group, TermPlanDoc, TermPlanRecord } from '@/lib/term/types';
 import { fakeFamilyValue } from '@/test-utils/fakeFamily';
 import { fakePlan, fakeTermPlansValue } from '@/test-utils/fakeTermPlans';
 
@@ -140,28 +141,30 @@ describe('Term plan list', () => {
     expect(mockSaveEventChanges).not.toHaveBeenCalled();
   });
 
-  const synced = () =>
-    fakePlan('p1', 2027, 2, {
-      ...twoKids,
-      started: true,
-      placements: [{ id: 'pl1', sessionId: 's1' }],
-      synced: { pl1: { seriesId: 'series-1', fingerprint: 'f' } },
-    });
-  const planEvent = (id: string, occurrenceId: string): EventRecord => ({
-    id,
+  const unsynced = () =>
+    fakePlan('p1', 2027, 2, { ...twoKids, started: true, placements: [{ id: 'pl1', sessionId: 's1' }] }) as TermPlanRecord & {
+      doc: TermPlanDoc;
+    };
+  // What Add to calendar made for the plan, in a family (fakeFamilyValue has one).
+  const made = () => planCalendar(unsynced(), {}, 'user-1', true);
+  const synced = () => ({ ...unsynced(), doc: { ...unsynced().doc, synced: made().synced } });
+  // An event the user made themselves, which deleting the plan must leave alone.
+  const userEvent: EventRecord = {
+    id: 'e2',
     dateKey: '2027-05-03',
     name: 'Ballet',
     startTime: '15:30',
     endTime: '16:30',
     ownerId: 'user-1',
-    visibility: 'personal',
+    visibility: 'shared',
     memberIds: [],
-    occurrenceId,
+    occurrenceId: 'other',
     updatedAt: null,
-  });
+  };
 
   it('also removes the plan’s events before deleting it', async () => {
-    mockEventRecords = { e1: planEvent('e1', 'series-1'), e2: planEvent('e2', 'other') };
+    const planMade = made().changes.create[0];
+    mockEventRecords = { [planMade.id]: planMade, e2: userEvent };
     const value = fakeTermPlansValue({ plans: [synced()] });
     renderList(value);
     fireEvent.press(await screen.findByRole('button', { name: 'More for Term 2 2027' }));
@@ -169,11 +172,12 @@ describe('Term plan list', () => {
     fireEvent.press(screen.getByRole('checkbox', { name: 'Also remove its events from the calendar' }));
     fireEvent.press(screen.getByRole('button', { name: 'Delete plan' }));
     await waitFor(() => expect(value.deletePlan).toHaveBeenCalledWith('p1'));
-    expect(mockSaveEventChanges).toHaveBeenCalledWith({ remove: ['e1'], update: [], create: [] });
+    expect(mockSaveEventChanges).toHaveBeenCalledWith({ remove: [planMade.id], update: [], create: [] });
   });
 
   it('keeps the plan when its events could not be removed', async () => {
-    mockEventRecords = { e1: planEvent('e1', 'series-1') };
+    const planMade = made().changes.create[0];
+    mockEventRecords = { [planMade.id]: planMade };
     mockSaveEventChanges.mockImplementation(async () => false);
     const value = fakeTermPlansValue({ plans: [synced()] });
     renderList(value);

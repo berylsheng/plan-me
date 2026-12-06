@@ -4,6 +4,7 @@ import React from 'react';
 import { type FamilyValue, FamilyContext } from '@/context/FamilyProvider';
 import type { EventChanges, SyncEngineLike, SyncEngineOptions, SyncStatus } from '@/lib/events/syncEngine';
 import { SyncEngine } from '@/lib/events/syncEngine';
+import { planCalendar } from '@/lib/term/calendarSync';
 import { emptyDoc } from '@/lib/term/doc';
 import type { TermPlanRow } from '@/lib/term/rows';
 import type { TermPlanDoc, TermPlanRecord } from '@/lib/term/types';
@@ -220,6 +221,9 @@ describe('TermPlansProvider', () => {
     expect(first).toMatchObject({ name: 'Swim · Pool', startTime: '16:00', endTime: '17:00', people: ['AV'], visibility: 'shared', memberIds: [], ownerId: 'user-1' });
     expect(first.occurrenceId).toEqual(expect.any(String));
     expect(first.repeat).toEqual({ every: 1, unit: 'week', until: plannedDoc().endDate });
+    // The deterministic ids reach the events store unchanged (R3), so two phones write the same rows.
+    const planned = planCalendar(record(plannedDoc()) as TermPlanRecord & { doc: TermPlanDoc }, {}, 'user-1', true);
+    expect(changes.create.map(r => r.id)).toEqual(planned.changes.create.map(r => r.id));
 
     await act(async () => {
       release(true);
@@ -229,6 +233,24 @@ describe('TermPlansProvider', () => {
     expect(termEngine().applied).toHaveLength(1);
     const savedDoc = termEngine().applied[0].update[0].doc as TermPlanDoc;
     expect(savedDoc.synced.p1).toEqual({ seriesId: first.occurrenceId, fingerprint: expect.any(String) });
+  });
+
+  it("addToCalendar keeps a removed placement's link while its events are not on this phone yet", async () => {
+    const { result } = setup();
+    await waitFor(() => expect(termEngine()).toBeDefined());
+    const made = planCalendar(record(plannedDoc()) as TermPlanRecord & { doc: TermPlanDoc }, {}, 'user-1', true);
+    act(() => {
+      // Placed and added on another phone, then unplaced; this phone hasn't loaded the events.
+      termEngine().records[PLAN_ID] = record({ ...plannedDoc(), placements: [], synced: made.synced });
+      termEngine().emit();
+    });
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await result.current.plans.addToCalendar(PLAN_ID);
+    });
+    expect(outcome).toEqual({ ok: true, added: 0, removed: 0 });
+    const savedDoc = termEngine().applied[0].update[0].doc as TermPlanDoc;
+    expect(Object.values(savedDoc.synced)).toEqual([made.synced.p1]);
   });
 
   it('addToCalendar keeps the plan unchanged when the events could not be stored', async () => {

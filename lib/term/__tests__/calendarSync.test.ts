@@ -212,7 +212,8 @@ describe('planCalendar', () => {
     const { result } = applied(doc, first.records);
     expect([...result.changes.remove].sort()).toEqual(Object.keys(first.records).sort());
     expect(result.changes.create).toEqual([]);
-    expect(result.synced).toEqual({});
+    // The placement is still there: it keeps its series id (to chain from) but nothing made.
+    expect(result.synced).toEqual({ p1: { seriesId: first.doc.synced.p1.seriesId, fingerprint: '' } });
   });
 
   it('a removed placement deletes its series', () => {
@@ -234,6 +235,48 @@ describe('planCalendar', () => {
     const { result } = applied(unplace(first.doc, 'p1'), { ...first.records, [editedId]: edited });
     expect(result.changes.remove).not.toContain(editedId);
     expect(result.removed).toBe(first.result.added - 1);
+  });
+
+  it.each([
+    ['name', { name: 'Ballet (with Gran)' }],
+    ['start time', { startTime: '16:15' }],
+    ['end time', { endTime: '17:30' }],
+    ['people', { people: ['AZ', 'BZ'] }],
+    ['visibility', { visibility: 'shared' as const }],
+  ])('keeps an occurrence whose %s was edited on Home, even still in the series', (_, change) => {
+    const first = applied(makeDoc());
+    const [editedId] = Object.keys(first.records);
+    // An edit with the date unchanged keeps the series id (lib/events/editForm.ts).
+    const edited: EventRecord = { ...first.records[editedId], ...change };
+    expect(edited.occurrenceId).toBe(first.doc.synced.p1.seriesId);
+    const records = { ...first.records, [editedId]: edited };
+    const { result, records: after } = applied(unplace(first.doc, 'p1'), records);
+    expect(result.changes.remove).not.toContain(editedId);
+    expect(result.removed).toBe(first.result.added - 1);
+    expect(after[editedId]).toEqual(edited);
+  });
+
+  it('keeps an occurrence edited on Home when its session changes', () => {
+    const first = applied(makeDoc());
+    const [editedId] = Object.keys(first.records);
+    const edited: EventRecord = { ...first.records[editedId], startTime: '16:15' };
+    const doc = structuredClone(first.doc);
+    doc.groups[0].sessions[0].start = '15:30';
+    const { result } = applied(doc, { ...first.records, [editedId]: edited });
+    expect(result.changes.remove).not.toContain(editedId);
+    expect(result.removed).toBe(first.result.added - 1);
+  });
+
+  it('still removes an unedited occurrence, but not a lookalike with an id the plan did not make', () => {
+    const first = applied(makeDoc());
+    const [someId] = Object.keys(first.records);
+    const otherId = '33333333-3333-4333-8333-333333333333';
+    // Same contents and series, but an id the plan wouldn't make for that date.
+    const lookalike: EventRecord = { ...first.records[someId], id: otherId };
+    const records = { ...first.records, [otherId]: lookalike };
+    const { result } = applied(unplace(first.doc, 'p1'), records);
+    expect([...result.changes.remove].sort()).toEqual(Object.keys(first.records).sort());
+    expect(result.changes.remove).not.toContain(otherId);
   });
 
   it('a changed session recreates its series', () => {
@@ -277,6 +320,96 @@ describe('planCalendar', () => {
     expect(readded.result.changes.create).toHaveLength(oldIds.length);
     for (const r of readded.result.changes.create) expect(oldIds).not.toContain(r.id);
     expect(Object.keys(readded.result.synced)).toEqual(['p9']);
+  });
+
+  it('never reuses a series id when a session changes back (A to B to A)', () => {
+    const a = applied(makeDoc());
+    const toB = structuredClone(a.doc);
+    toB.groups[0].sessions[0].start = '15:30';
+    const b = applied(toB, a.records);
+    const backToA = structuredClone(b.doc);
+    backToA.groups[0].sessions[0].start = '16:00';
+    const again = applied(backToA, b.records);
+    const firstIds = a.result.changes.create.map((r) => r.id);
+    expect(again.result.changes.create).toHaveLength(firstIds.length);
+    for (const r of again.result.changes.create) expect(firstIds).not.toContain(r.id);
+    expect(again.result.synced.p1.seriesId).not.toBe(a.result.synced.p1.seriesId);
+    expect(again.result.synced.p1.fingerprint).toBe(a.result.synced.p1.fingerprint);
+  });
+
+  it('never reuses a series id when the visibility changes back (shared to personal to shared)', () => {
+    const shared = applied(makeDoc(), {}, true);
+    const personal = applied(shared.doc, shared.records, false);
+    const sharedAgain = applied(personal.doc, personal.records, true);
+    const firstIds = shared.result.changes.create.map((r) => r.id);
+    expect(sharedAgain.result.changes.create).toHaveLength(firstIds.length);
+    for (const r of sharedAgain.result.changes.create) expect(firstIds).not.toContain(r.id);
+  });
+
+  it('never reuses a series id when a session leaves the term and comes back', () => {
+    const first = applied(makeDoc());
+    const out = applied({ ...first.doc, endDate: '2027-05-02' }, first.records);
+    expect(out.result.removed).toBe(first.result.added);
+    const back = applied({ ...out.doc, endDate: first.doc.endDate }, out.records);
+    const firstIds = first.result.changes.create.map((r) => r.id);
+    expect(back.result.changes.create).toHaveLength(firstIds.length);
+    for (const r of back.result.changes.create) expect(firstIds).not.toContain(r.id);
+  });
+
+  it('two phones holding the same doc still make the same ids after a change', () => {
+    const first = applied(makeDoc());
+    const doc = structuredClone(first.doc);
+    doc.groups[0].sessions[0].start = '15:30';
+    const one = planCalendar(plan(doc), first.records, 'u1', false);
+    const two = planCalendar(plan(structuredClone(doc)), first.records, 'u2', false);
+    expect(two.changes.create.map((r) => r.id)).toEqual(one.changes.create.map((r) => r.id));
+    expect(two.synced).toEqual(one.synced);
+  });
+
+  describe('a stale series with none of its events on this phone', () => {
+    it("keeps a removed placement's link so the next run tries again", () => {
+      const first = applied(makeDoc());
+      // Events not loaded yet (a fresh or offline phone).
+      const empty = applied(unplace(first.doc, 'p1'), {});
+      expect(empty.result.changes.remove).toEqual([]);
+      expect(Object.values(empty.result.synced)).toEqual([first.doc.synced.p1]);
+      // Once the events arrive, the next run removes them and forgets the link.
+      const later = applied(empty.doc, first.records);
+      expect([...later.result.changes.remove].sort()).toEqual(Object.keys(first.records).sort());
+      expect(later.result.synced).toEqual({});
+    });
+
+    it("keeps a changed placement's old link beside its new one", () => {
+      const first = applied(makeDoc());
+      const doc = structuredClone(first.doc);
+      doc.groups[0].sessions[0].start = '15:30';
+      const changed = applied(doc, {});
+      expect(changed.result.changes.create.length).toBeGreaterThan(0);
+      expect(Object.values(changed.result.synced)).toContainEqual(first.doc.synced.p1);
+      expect(changed.result.synced.p1.seriesId).not.toBe(first.doc.synced.p1.seriesId);
+      // Next run with the old events loaded: they go, the new series stays.
+      const later = applied(changed.doc, { ...first.records, ...changed.records });
+      expect([...later.result.changes.remove].sort()).toEqual(Object.keys(first.records).sort());
+      expect(later.result.changes.create).toEqual([]);
+      expect(later.result.synced).toEqual({ p1: changed.result.synced.p1 });
+    });
+
+    it('keeps the link of a session that left the term, and treats it as unchanged when it comes back', () => {
+      const first = applied(makeDoc());
+      const out = applied({ ...first.doc, endDate: '2027-05-02' }, {});
+      expect(out.result.synced.p1).toEqual(first.doc.synced.p1);
+      const back = applied({ ...out.doc, endDate: first.doc.endDate }, first.records);
+      expect(back.result.changes).toEqual({ remove: [], update: [], create: [] });
+    });
+
+    it('drops the link once only events the user edited are left', () => {
+      const first = applied(makeDoc());
+      const [editedId] = Object.keys(first.records);
+      const edited: EventRecord = { ...first.records[editedId], name: 'Ballet (with Gran)' };
+      const { result } = applied(unplace(first.doc, 'p1'), { [editedId]: edited });
+      expect(result.changes.remove).toEqual([]);
+      expect(result.synced).toEqual({});
+    });
   });
 
   it('visibility follows inFamily', () => {
