@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react-native';
+import * as Haptics from 'expo-haptics';
 
 import { emptyDoc, sessionById } from '@/lib/term/doc';
 import type { Child, Group, Session, TermPlanDoc } from '@/lib/term/types';
@@ -189,5 +190,26 @@ describe('useDragDrop', () => {
     act(() => drag().onDrop({ kind: 'tray' }));
     expect(onChange).not.toHaveBeenCalled();
     expect(drag().lifted).toBeNull();
+  });
+
+  it('does not lift, or buzz, while a save runs', () => {
+    const haptic = jest.spyOn(Haptics, 'impactAsync');
+    const onChange = jest.fn();
+    const { result } = renderHook(() => useDragDrop(docWith(), onChange, true));
+    expect(result.current.enabled).toBe(false);
+    act(() => result.current.lift({ from: 'tray', sessionId: 'b2' }, 'Ballet (Mia)', 'source:b2', 30, 460));
+    act(() => result.current.onDrop({ kind: 'grid' }));
+    expect(result.current.lifted).toBeNull();
+    expect(haptic).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+    haptic.mockRestore();
+  });
+
+  it('buzzes when an item is lifted', () => {
+    const haptic = jest.spyOn(Haptics, 'impactAsync');
+    const { result } = renderHook(() => useDragDrop(docWith(), jest.fn()));
+    act(() => result.current.lift({ from: 'tray', sessionId: 'b2' }, 'Ballet (Mia)', 'source:b2', 30, 460));
+    expect(haptic).toHaveBeenCalledWith(Haptics.ImpactFeedbackStyle.Medium);
+    haptic.mockRestore();
   });
 });

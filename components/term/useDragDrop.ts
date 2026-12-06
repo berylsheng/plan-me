@@ -69,6 +69,8 @@ export type Lifted = { dragged: Dragged; label: string; size: { width: number; h
 export type DragDrop = {
   /** The item being dragged, null when nothing is. */
   lifted: Lifted | null;
+  /** False while a save runs: nothing can be lifted then. */
+  enabled: boolean;
   /** The finger, in window coordinates; written on the UI thread while dragging. */
   x: SharedValue<number>;
   y: SharedValue<number>;
@@ -99,9 +101,9 @@ type Drag = { dragged: Dragged; zones: Promise<Zones> };
 /**
  * Drag and drop on the planner: views register as zones with `ref`, a long press calls `lift` (which
  * measures them, since the planner may have scrolled), and release drops on what is under the finger.
- * `onChange` gets the new doc only when a drop changes something.
+ * `onChange` gets the new doc only when a drop changes something; nothing lifts while `busy`.
  */
-export function useDragDrop(doc: TermPlanDoc, onChange: (next: TermPlanDoc) => void): DragDrop {
+export function useDragDrop(doc: TermPlanDoc, onChange: (next: TermPlanDoc) => void, busy = false): DragDrop {
   const [lifted, setLifted] = useState<Lifted | null>(null);
   const x = useSharedValue(0);
   const y = useSharedValue(0);
@@ -111,9 +113,9 @@ export function useDragDrop(doc: TermPlanDoc, onChange: (next: TermPlanDoc) => v
   const views = useRef(new Map<ZoneKey, Measurable>());
   const refs = useRef(new Map<ZoneKey, (view: Measurable | null) => void>());
   const drag = useRef<Drag | null>(null);
-  const latest = useRef({ doc, onChange });
+  const latest = useRef({ doc, onChange, busy });
   useEffect(() => {
-    latest.current = { doc, onChange };
+    latest.current = { doc, onChange, busy };
   });
 
   const ref = useCallback((key: ZoneKey) => {
@@ -148,6 +150,7 @@ export function useDragDrop(doc: TermPlanDoc, onChange: (next: TermPlanDoc) => v
 
   const lift = useCallback(
     (dragged: Dragged, label: string, source: ZoneKey, fingerX: number, fingerY: number) => {
+      if (latest.current.busy) return;
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
       setLifted({ dragged, label, size: null });
       const found = views.current;
@@ -191,5 +194,5 @@ export function useDragDrop(doc: TermPlanDoc, onChange: (next: TermPlanDoc) => v
 
   const cancel = useCallback(() => end(), [end]);
 
-  return { lifted, x, y, dx, dy, active, ref, lift, release, cancel, onDrop };
+  return { lifted, enabled: !busy, x, y, dx, dy, active, ref, lift, release, cancel, onDrop };
 }

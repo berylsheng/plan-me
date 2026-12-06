@@ -104,7 +104,7 @@ function Planner({ plan }: { plan: TermPlanRecord & { doc: TermPlanDoc } }) {
   // Dismissed suggestions belong to the step they were dismissed in.
   const [dismissed, setDismissed] = useState<{ step: string; keys: string[] }>({ step: '', keys: [] });
   const doc = plan.doc;
-  const drag = useDragDrop(doc, next => void save(next));
+  const drag = useDragDrop(doc, next => void save(next), busy);
 
   const step = currentStep(doc);
   const currentKey = step ? stepKey(step) : '';

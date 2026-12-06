@@ -1,6 +1,6 @@
 import React, { useMemo, type ReactNode } from 'react';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, State } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -24,20 +24,38 @@ type DraggableProps = {
   children: ReactNode;
 };
 
+/** The test ids of an item's long press and pan, for `getByGestureTestId`. */
+export const liftTestId = (from: 'tray' | 'grid', id: string) => `lift:${from}:${id}`;
+export const panTestId = (from: 'tray' | 'grid', id: string) => `pan:${from}:${id}`;
+
 /**
  * Makes its child liftable with a long press. Taps still reach the child: the long press only takes
  * the touch once it has activated, and moving before then fails it, so scrolling still works.
  * A grid block also registers as a drop zone.
+ *
+ * The long press only lifts. Once the finger moves, the native long press cancels itself (it allows
+ * about 10 pt of movement), so the pan, which takes over the touch after the lift, owns the drop.
+ * Whichever of the two ends a lifted drag first clears `active`, so a drag ends once.
  */
 export function Draggable({ drag, from, id, label, style, children }: DraggableProps) {
-  const { lift, release, cancel, active, x, y, ref } = drag;
+  const { lift, release, cancel, active, x, y, ref, enabled } = drag;
   const key: ZoneKey = from === 'grid' ? `block:${id}` : `source:${id}`;
 
   const gesture = useMemo(() => {
     const begin = (atX: number, atY: number) =>
       lift(from === 'tray' ? { from: 'tray', sessionId: id } : { from: 'grid', placementId: id }, label, key, atX, atY);
+    const finish = (drop: boolean) => {
+      'worklet';
+      if (!active.value) return;
+      active.value = false;
+      if (drop) scheduleOnRN(release, x.value, y.value);
+      else scheduleOnRN(cancel);
+    };
     const longPress = Gesture.LongPress()
       .minDuration(LIFT_MS)
+      .shouldCancelWhenOutside(false)
+      .enabled(enabled)
+      .withTestId(liftTestId(from, id))
       .onStart(e => {
         active.value = true;
         x.value = e.absoluteX;
@@ -45,22 +63,28 @@ export function Draggable({ drag, from, id, label, style, children }: DraggableP
         scheduleOnRN(begin, e.absoluteX, e.absoluteY);
       })
       .onEnd((_e, success) => {
-        active.value = false;
-        if (success) scheduleOnRN(release, x.value, y.value);
-        else scheduleOnRN(cancel);
+        // Released while still held in place: drop where it was lifted. A cancel here is the finger
+        // moving, which the pan handles.
+        if (success) finish(true);
       });
-    // Follows the finger once the long press has lifted the item.
     const pan = Gesture.Pan()
       .manualActivation(true)
+      .enabled(enabled)
+      .withTestId(panTestId(from, id))
       .onTouchesMove((_e, manager) => {
         if (active.value) manager.activate();
       })
       .onUpdate(e => {
         x.value = e.absoluteX;
         y.value = e.absoluteY;
+      })
+      .onFinalize(e => {
+        // END after moving, or FAILED when released without moving: both drop at the last point.
+        // CANCELLED (the system took the touch) puts the item back.
+        finish(e.state !== State.CANCELLED);
       });
     return Gesture.Simultaneous(longPress, pan);
-  }, [lift, release, cancel, active, x, y, from, id, label, key]);
+  }, [lift, release, cancel, active, x, y, enabled, from, id, label, key]);
 
   const lifted = drag.lifted?.dragged;
   const liftedId = lifted && (lifted.from === 'tray' ? lifted.sessionId : lifted.placementId);
