@@ -91,6 +91,34 @@ describe('problems', () => {
     expect(problems(slots, false)).toEqual([]);
   });
 
+  it('counts gaps only between neighbouring sessions', () => {
+    const slots = [
+      slot('s1', 'c1', 1, '16:00', '17:00', 'Pool'),
+      slot('s3', 'c1', 1, '17:20', '18:00', 'Gym'),
+      slot('s2', 'c1', 1, '17:05', '17:10', 'Studio'),
+    ];
+    expect(problems(slots, true)).toEqual([
+      { kind: 'gap', a: 's1', b: 's2' },
+      { kind: 'gap', a: 's2', b: 's3' },
+    ]);
+    expect(score(slots, true).travel).toBe(2 + 2);
+  });
+
+  it('finds gaps over the combined day of all children when apart is not allowed', () => {
+    // c1 Pool 16:00-17:00, c2 Studio 17:10-17:20, c1 Gym 17:25-18:00.
+    const slots = [
+      slot('s1', 'c1', 1, '16:00', '17:00', 'Pool'),
+      slot('s2', 'c2', 1, '17:10', '17:20', 'Studio'),
+      slot('s3', 'c1', 1, '17:25', '18:00', 'Gym'),
+    ];
+    expect(problems(slots, false)).toEqual([
+      { kind: 'gap', a: 's1', b: 's2' },
+      { kind: 'gap', a: 's2', b: 's3' },
+    ]);
+    // Per child, Pool to Gym is 25 minutes apart with nothing between.
+    expect(problems(slots, true)).toEqual([{ kind: 'gap', a: 's1', b: 's3' }]);
+  });
+
   it('flags a short gap between different children only when apart is not allowed', () => {
     const slots = [slot('s1', 'c1', 1, '16:00', '17:00', 'Pool'), slot('s2', 'c2', 1, '17:10', '18:00', 'Studio')];
     expect(problems(slots, false)).toEqual([{ kind: 'gap', a: 's1', b: 's2' }]);

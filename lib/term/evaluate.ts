@@ -42,11 +42,30 @@ const byStart = (x: Slot, y: Slot): number =>
   x.start - y.start || x.end - y.end || (x.sessionId < y.sessionId ? -1 : x.sessionId > y.sessionId ? 1 : 0);
 
 /**
- * Clashes and short gaps between every pair of slots, sorted by a then b.
- * A clash is an overlap for the same child, or for different children at
- * different places when !allowApart. A gap is a non-overlapping pair on the
- * same day, under 30 minutes apart (end to next start) at different places,
- * for the same child or for any children when !allowApart.
+ * The day's slots in start order: one sequence per weekday and child when
+ * allowApart is true; one per weekday shared by all children when it is false.
+ */
+function daySequences(slots: readonly Slot[], allowApart: boolean): Slot[][] {
+  const sequences = new Map<string, Slot[]>();
+  for (const s of slots) {
+    const id = allowApart ? `${s.weekday}|${s.childId}` : `${s.weekday}`;
+    const sequence = sequences.get(id);
+    if (sequence) sequence.push(s);
+    else sequences.set(id, [s]);
+  }
+  return [...sequences.values()].map((sequence) => sequence.sort(byStart));
+}
+
+const orderedIds = (x: Slot, y: Slot): [string, string] =>
+  x.sessionId < y.sessionId ? [x.sessionId, y.sessionId] : [y.sessionId, x.sessionId];
+
+/**
+ * Clashes and short gaps, sorted by a then b.
+ * Clashes are pairwise: an overlap for the same child, or for different
+ * children at different places when !allowApart.
+ * Gaps are only between neighbours in the day's start order (see
+ * daySequences): a non-overlapping neighbour pair under 30 minutes apart
+ * (end to next start) at different places.
  */
 export function problems(slots: readonly Slot[], allowApart: boolean): Problem[] {
   const found: Problem[] = [];
@@ -54,27 +73,33 @@ export function problems(slots: readonly Slot[], allowApart: boolean): Problem[]
     for (let j = i + 1; j < slots.length; j++) {
       const x = slots[i];
       const y = slots[j];
-      if (x.weekday !== y.weekday) continue;
       const sameChild = x.childId === y.childId;
       if (!sameChild && allowApart) continue;
-      const [a, b] = x.sessionId < y.sessionId ? [x.sessionId, y.sessionId] : [y.sessionId, x.sessionId];
-      if (overlaps(x, y)) {
-        if (sameChild || differentPlaces(x, y)) found.push({ kind: 'clash', a, b });
-        continue;
+      if (overlaps(x, y) && (sameChild || differentPlaces(x, y))) {
+        const [a, b] = orderedIds(x, y);
+        found.push({ kind: 'clash', a, b });
       }
-      const [earlier, later] = byStart(x, y) <= 0 ? [x, y] : [y, x];
+    }
+  }
+  for (const sequence of daySequences(slots, allowApart)) {
+    for (let i = 1; i < sequence.length; i++) {
+      const earlier = sequence[i - 1];
+      const later = sequence[i];
+      if (overlaps(earlier, later)) continue;
       const gap = later.start - earlier.end;
-      if (gap >= 0 && gap < SHORT_GAP_MINUTES && differentPlaces(x, y)) found.push({ kind: 'gap', a, b });
+      if (gap >= 0 && gap < SHORT_GAP_MINUTES && differentPlaces(earlier, later)) {
+        const [a, b] = orderedIds(earlier, later);
+        found.push({ kind: 'gap', a, b });
+      }
     }
   }
   return found.sort((p, q) => (p.a < q.a ? -1 : p.a > q.a ? 1 : p.b < q.b ? -1 : p.b > q.b ? 1 : 0));
 }
 
-/** Location changes between consecutive start-sorted slots within each sequence. */
-function locationChanges(sequences: Iterable<Slot[]>): number {
+/** Location changes between consecutive slots within each start-sorted sequence. */
+function locationChanges(sequences: readonly Slot[][]): number {
   let changes = 0;
-  for (const sequence of sequences) {
-    const sorted = [...sequence].sort(byStart);
+  for (const sorted of sequences) {
     for (let i = 1; i < sorted.length; i++) if (differentPlaces(sorted[i - 1], sorted[i])) changes++;
   }
   return changes;
@@ -85,21 +110,16 @@ function locationChanges(sequences: Iterable<Slot[]>): number {
  * `travel` counts location changes between consecutive start-sorted slots on
  * the same day: per child when allowApart is true; when it is false, once over
  * the combined day of all children (not per child as well). Each short gap
- * then adds 1.
+ * then adds 1. With allowApart false, two overlapping slots from different
+ * children can also count as one location change; that is harmless, because
+ * the overlap is a clash and clashes rank first.
  */
 export function score(slots: readonly Slot[], allowApart: boolean): Score {
   const found = problems(slots, allowApart);
-  const sequences = new Map<string, Slot[]>();
-  for (const s of slots) {
-    const id = allowApart ? `${s.weekday}|${s.childId}` : `${s.weekday}`;
-    const sequence = sequences.get(id);
-    if (sequence) sequence.push(s);
-    else sequences.set(id, [s]);
-  }
   return {
     clashes: found.filter((p) => p.kind === 'clash').length,
     days: new Set(slots.map((s) => s.weekday)).size,
-    travel: locationChanges(sequences.values()) + found.filter((p) => p.kind === 'gap').length,
+    travel: locationChanges(daySequences(slots, allowApart)) + found.filter((p) => p.kind === 'gap').length,
     earliness: slots.reduce((sum, s) => sum + s.start, 0),
     key: slots
       .map((s) => s.sessionId)
