@@ -14,7 +14,14 @@ import { PlanEditor } from '../PlanEditor';
 
 let mockTermPlans: TermPlansValue;
 jest.mock('@/context/TermPlansProvider', () => ({ useTermPlans: () => mockTermPlans }));
-jest.mock('react-native-calendars', () => ({ Calendar: () => null }));
+jest.mock('react-native-calendars', () => {
+  const React = require('react');
+  const { Text } = require('react-native');
+  return {
+    Calendar: ({ onDayPress }: { onDayPress: (d: { dateString: string }) => void }) =>
+      React.createElement(Text, { onPress: () => onDayPress({ dateString: '2027-05-01' }) }, 'Pick 01/05/2027'),
+  };
+});
 jest.mock('@react-native-community/datetimepicker', () => ({ __esModule: true, default: () => null }));
 
 const ava: Child = { id: 'c1', name: 'Ava', tag: 'AV', colour: 0 };
@@ -151,6 +158,53 @@ describe('Term plan entry', () => {
     fireEvent.press(screen.getByRole('button', { name: 'Save child' }));
     expect(await screen.findByText("Couldn't save. Try again.")).toBeTruthy();
     expect(screen.getByLabelText("Child's name").props.value).toBe('Ava');
+  });
+
+  it('does not save a start date after the end date', async () => {
+    const value = renderEditor([fakePlan('p1', 2027, 1)]);
+    fireEvent.press(await screen.findByRole('button', { name: 'Start date' }));
+    fireEvent.press(screen.getByText('Pick 01/05/2027'));
+    expect(await screen.findByText('The term must start before it ends.')).toBeTruthy();
+    expect(screen.getByText('01/05/2027')).toBeTruthy();
+    expect(value.savePlan).not.toHaveBeenCalled();
+  });
+
+  it('saves a valid date change', async () => {
+    const value = renderEditor([fakePlan('p1', 2027, 1)]);
+    fireEvent.press(await screen.findByRole('button', { name: 'End date' }));
+    fireEvent.press(screen.getByText('Pick 01/05/2027'));
+    await waitFor(() => expect(value.savePlan).toHaveBeenCalled());
+    expect(saved(value)).toMatchObject({ startDate: '2027-02-03', endDate: '2027-05-01' });
+  });
+
+  it('keeps a date change that could not be stored', async () => {
+    const plans = [fakePlan('p1', 2027, 1)];
+    renderEditor(plans, fakeTermPlansValue({ plans, savePlan: jest.fn(async () => false) }));
+    fireEvent.press(await screen.findByRole('button', { name: 'End date' }));
+    fireEvent.press(screen.getByText('Pick 01/05/2027'));
+    expect(await screen.findByText("Couldn't save. Try again.")).toBeTruthy();
+    expect(screen.getByText('01/05/2027')).toBeTruthy();
+    expect(screen.queryByText('09/04/2027')).toBeNull();
+  });
+
+  it('keeps the mode once planning has started', async () => {
+    const value = renderEditor([fakePlan('p1', 2027, 1, { children: [ava], groups: [ballet], started: true })]);
+    const oneAtATime = await screen.findByRole('radio', { name: 'One at a time' });
+    expect(oneAtATime).toBeDisabled();
+    expect(screen.getByText("Mode can't change once planning has started.")).toBeTruthy();
+    fireEvent.press(oneAtATime);
+    expect(value.savePlan).not.toHaveBeenCalled();
+  });
+
+  it('does not open the planner while the dates are wrong', async () => {
+    renderEditor([
+      fakePlan('p1', 2027, 1, { children: [ava], groups: [ballet], started: true, startDate: '2027-05-01', endDate: '2027-04-09' }),
+    ]);
+    const open = await screen.findByRole('button', { name: 'Open planner' });
+    expect(open).toBeDisabled();
+    expect(screen.getByText('Fix the term dates first.')).toBeTruthy();
+    fireEvent.press(open);
+    expect(screen.queryByText('Planner for p1')).toBeNull();
   });
 
   it('says when the plan was deleted', async () => {

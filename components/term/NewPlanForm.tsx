@@ -16,12 +16,16 @@ import { datesProblem } from '@/lib/term/validation';
 export const TERMS: readonly TermNumber[] = [1, 2, 3, 4];
 export const SAVE_FAILED = "Couldn't save. Try again.";
 
-type Settings = Pick<TermPlanDoc, 'startDate' | 'endDate' | 'mode' | 'allowApart'>;
+export type Settings = Pick<TermPlanDoc, 'startDate' | 'endDate' | 'mode' | 'allowApart'>;
 
-type SettingsProps = Settings & { datesError?: string | null; onChange: (patch: Partial<Settings>) => void };
+type SettingsProps = Settings & {
+  datesError?: string | null;
+  /** Mode is fixed once planning has started. */
+  modeLocked?: boolean;
+  onChange: (patch: Partial<Settings>) => void };
 
 /** The plan's dates and how it plans: shared by the new plan screen and the plan's entry screen. */
-export function PlanSettingsFields({ startDate, endDate, mode, allowApart, datesError, onChange }: SettingsProps) {
+export function PlanSettingsFields({ startDate, endDate, mode, allowApart, datesError, modeLocked = false, onChange }: SettingsProps) {
   const modes: { value: PlanMode; label: string }[] = [
     { value: 'together', label: 'All together' },
     { value: 'oneByOne', label: 'One at a time' },
@@ -33,9 +37,16 @@ export function PlanSettingsFields({ startDate, endDate, mode, allowApart, dates
       <Text style={styles.label}>Plan children</Text>
       <View style={styles.chips}>
         {modes.map(m => (
-          <Chip key={m.value} label={m.label} selected={mode === m.value} onPress={() => onChange({ mode: m.value })} />
+          <Chip
+            key={m.value}
+            label={m.label}
+            selected={mode === m.value}
+            disabled={modeLocked}
+            onPress={() => onChange({ mode: m.value })}
+          />
         ))}
       </View>
+      {modeLocked ? <Text style={styles.hint}>Mode can&apos;t change once planning has started.</Text> : null}
       <View style={styles.switchRow}>
         <Text style={styles.switchText}>Children can be at different places at the same time</Text>
         <Switch
@@ -126,6 +137,7 @@ const styles = StyleSheet.create({
   content: { padding: 20, paddingBottom: 40 },
   label: { fontSize: 14, fontWeight: '600', color: '#333', marginBottom: 6 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 8 },
+  hint: { fontSize: 13, color: '#777', marginBottom: 8 },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 16 },
   switchText: { flex: 1, fontSize: 14, color: '#333' },
 });

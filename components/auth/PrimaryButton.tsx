@@ -3,17 +3,18 @@ import { ActivityIndicator, StyleSheet, Text, TouchableOpacity } from 'react-nat
 
 import { BLUE } from './styles';
 
-type Props = { title: string; onPress: () => void; busy?: boolean };
+type Props = { title: string; onPress: () => void; busy?: boolean; disabled?: boolean };
 
-export function PrimaryButton({ title, onPress, busy = false }: Props) {
+export function PrimaryButton({ title, onPress, busy = false, disabled = false }: Props) {
+  const off = busy || disabled;
   return (
     <TouchableOpacity
       accessibilityRole="button"
       accessibilityLabel={title}
-      accessibilityState={{ disabled: busy, busy }}
-      disabled={busy}
+      accessibilityState={{ disabled: off, busy }}
+      disabled={off}
       onPress={onPress}
-      style={[styles.button, busy ? styles.busy : null]}
+      style={[styles.button, off ? styles.busy : null]}
     >
       {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.text}>{title}</Text>}
     </TouchableOpacity>

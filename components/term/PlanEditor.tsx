@@ -16,7 +16,7 @@ import { datesProblem } from '@/lib/term/validation';
 
 import { ChildForm } from './ChildForm';
 import { GroupForm, PRIORITY_LABEL } from './GroupForm';
-import { PlanSettingsFields, SAVE_FAILED } from './NewPlanForm';
+import { PlanSettingsFields, SAVE_FAILED, type Settings } from './NewPlanForm';
 import { WEEKDAYS } from './SessionRow';
 
 type Editing = { kind: 'child'; child: Child; isNew: boolean } | { kind: 'group'; group: Group; isNew: boolean };
@@ -52,6 +52,8 @@ export function PlanEditor() {
   const { members } = useFamily();
   const [editing, setEditing] = useState<Editing | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  // Settings as edited but not yet stored: kept while the dates are invalid or a save failed.
+  const [draft, setDraft] = useState<Settings | null>(null);
   const plan = plans.find(p => p.id === id);
 
   const back = () => (router.canGoBack() ? router.back() : router.replace('/term'));
@@ -73,8 +75,18 @@ export function PlanEditor() {
   const memberTags = members.flatMap(m => (m.tag ? [m.tag] : []));
   const oneByOne = doc.mode === 'oneByOne';
   const children = oneByOne ? orderedChildren(doc) : doc.children;
-  const datesError = datesProblem(doc.startDate, doc.endDate);
-  const blocked = datesError ?? (doc.groups.length === 0 ? 'Add an activity to start planning.' : null);
+  const settings: Settings = draft ?? {
+    startDate: doc.startDate,
+    endDate: doc.endDate,
+    mode: doc.mode,
+    allowApart: doc.allowApart,
+  };
+  const datesError = datesProblem(settings.startDate, settings.endDate);
+  const blocked = datesError
+    ? 'Fix the term dates first.'
+    : !doc.started && doc.groups.length === 0
+      ? 'Add an activity to start planning.'
+      : null;
 
   const save = async (next: TermPlanDoc): Promise<boolean> => {
     setMessage(null);
@@ -92,6 +104,14 @@ export function PlanEditor() {
     const ok = await save(next);
     if (ok) setEditing(null);
     return ok;
+  };
+
+  const changeSettings = async (patch: Partial<Settings>) => {
+    // Mode only changes before planning starts: confirmed steps belong to the mode they were made in.
+    const next = { ...settings, ...patch, ...(doc.started ? { mode: doc.mode } : {}) };
+    setDraft(next);
+    if (datesProblem(next.startDate, next.endDate)) return;
+    if (await save({ ...doc, ...next })) setDraft(null);
   };
 
   const move = (index: number, by: -1 | 1) => {
@@ -151,12 +171,10 @@ export function PlanEditor() {
 
       <View style={styles.section}>
         <PlanSettingsFields
-          startDate={doc.startDate}
-          endDate={doc.endDate}
-          mode={doc.mode}
-          allowApart={doc.allowApart}
+          {...settings}
           datesError={datesError}
-          onChange={patch => void save({ ...doc, ...patch })}
+          modeLocked={doc.started}
+          onChange={patch => void changeSettings(patch)}
         />
       </View>
 
@@ -213,14 +231,12 @@ export function PlanEditor() {
         {editing?.kind === 'child' && editing.isNew ? childForm(editing.child) : <Link label="Add child" text="Add child" onPress={addChild} />}
       </View>
 
-      {doc.started ? (
-        <PrimaryButton title="Open planner" onPress={() => void openPlanner()} />
-      ) : (
-        <>
-          {blocked ? <Text style={styles.hint}>{blocked}</Text> : null}
-          <PrimaryButton title="Start planning" onPress={() => (blocked ? undefined : void openPlanner())} />
-        </>
-      )}
+      {blocked ? <Text style={styles.hint}>{blocked}</Text> : null}
+      <PrimaryButton
+        title={doc.started ? 'Open planner' : 'Start planning'}
+        disabled={blocked !== null}
+        onPress={() => (blocked ? undefined : void openPlanner())}
+      />
     </ScrollView>
   );
 }
