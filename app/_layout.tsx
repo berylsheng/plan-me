@@ -9,6 +9,7 @@ import { AuthProvider } from '@/context/AuthProvider';
 import { EventsProvider } from '@/context/EventsProvider';
 import { FamilyProvider } from '@/context/FamilyProvider';
 import { MorningSummaryProvider } from '@/context/MorningSummaryProvider';
+import { TermPlansProvider } from '@/context/TermPlansProvider';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { MissingConfig } from '@/components/app/MissingConfig';
 import { supabase, supabaseConfig } from '@/lib/supabase';
@@ -28,12 +29,14 @@ export default function RootLayout() {
     <AuthProvider client={supabase}>
       <EventsProvider>
         <FamilyProvider>
-          <MorningSummaryProvider>
-            <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-              <RootNavigator />
-              <StatusBar style="auto" />
-            </ThemeProvider>
-          </MorningSummaryProvider>
+          <TermPlansProvider>
+            <MorningSummaryProvider>
+              <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+                <RootNavigator />
+                <StatusBar style="auto" />
+              </ThemeProvider>
+            </MorningSummaryProvider>
+          </TermPlansProvider>
         </FamilyProvider>
       </EventsProvider>
     </AuthProvider>

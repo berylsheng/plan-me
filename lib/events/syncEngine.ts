@@ -1,10 +1,13 @@
 import type { RealtimeChannel, RealtimePostgresChangesPayload, SupabaseClient } from '@supabase/supabase-js';
 
-import { applyRealtimeChange, mergeFullFetch } from './merge';
-import { enqueue, flushOutbox, newOpId, opEventId, type OutboxOp, pendingIds } from './outbox';
-import { fetchVisibleEvents } from './pull';
-import type { EventRecord } from './rows';
-import { clearUserData, emptyUserData, type KeyValueStorage, loadUserData, saveUserData, type UserData } from './store';
+import type { SyncAdapter, SyncedRecord, SyncedRow } from '@/lib/sync/adapter';
+
+import { eventsAdapter } from './adapter';
+import { applyRealtimeChangeWith, mergeFullFetchWith } from './merge';
+import { enqueue, type FlushOutcome, flushOutboxWith, newOpId, opEventId, pendingIds, type SyncOp } from './outbox';
+import { fetchVisible, type PullResult } from './pull';
+import type { EventRecord, EventRow } from './rows';
+import { clearUserDataWith, emptySyncData, type KeyValueStorage, loadUserDataWith, saveUserDataWith, type SyncData } from './store';
 
 export type SyncState = 'loading' | 'idle' | 'syncing' | 'offline' | 'needs-sign-in';
 export type SyncStatus = {
@@ -16,30 +19,33 @@ export type SyncStatus = {
 };
 export const INITIAL_STATUS: SyncStatus = { state: 'loading', pending: 0, lastSyncedAt: null };
 
-export type SyncEngineOptions = {
+export type SyncEngineOptions<Rec extends SyncedRecord = EventRecord, Row extends SyncedRow = EventRow> = {
   client: SupabaseClient;
   userId: string;
   storage: KeyValueStorage;
   /** False while there is no session (offline sign-in): changes queue but nothing is sent. */
   canSync: boolean;
-  onChange: (records: Record<string, EventRecord>, status: SyncStatus) => void;
+  onChange: (records: Record<string, Rec>, status: SyncStatus) => void;
   realtime?: boolean;
   now?: () => Date;
+  /** The table to sync. Leave it out for events; any other record type must pass its adapter. */
+  adapter?: SyncAdapter<Rec, Row>;
 };
 
-export type EventChanges = { remove: string[]; update: EventRecord[]; create: EventRecord[] };
+/** One edit touching several records: ids to delete, records to update and to create. */
+export type EventChanges<Rec extends SyncedRecord = EventRecord> = { remove: string[]; update: Rec[]; create: Rec[] };
 
-export interface SyncEngineLike {
+export interface SyncEngineLike<Rec extends SyncedRecord = EventRecord> {
   start(): Promise<void>;
   stop(): void;
   sync(refresh?: boolean): Promise<void>;
   setCanSync(canSync: boolean): void;
   /** True once the records and their queued changes are saved on the phone. */
-  create(records: EventRecord[]): Promise<boolean>;
-  update(record: EventRecord): Promise<void>;
+  create(records: Rec[]): Promise<boolean>;
+  update(record: Rec): Promise<void>;
   remove(ids: string[]): Promise<void>;
   /** One edit touching several events (deletes, then updates, then creates), stored in one save. True once stored. */
-  apply(changes: EventChanges): Promise<boolean>;
+  apply(changes: EventChanges<Rec>): Promise<boolean>;
   clearLocalData(): Promise<void>;
   readonly pending: number;
 }
@@ -50,9 +56,13 @@ const REFRESH_AFTER_MS = 60_000;
 /** A change that gets this many server errors (5xx) in a row is dropped, so it can't block the queue. */
 const MAX_SERVER_ERRORS = 5;
 
-/** One signed-in user's events: changes apply locally first, then go to Supabase when possible. */
-export class SyncEngine implements SyncEngineLike {
-  private data: UserData = emptyUserData();
+/**
+ * One signed-in user's records of one table (events, unless an adapter names another): changes
+ * apply locally first, then go to Supabase when possible.
+ */
+export class SyncEngine<Rec extends SyncedRecord = EventRecord, Row extends SyncedRow = EventRow> implements SyncEngineLike<Rec> {
+  private readonly adapter: SyncAdapter<Rec, Row>;
+  private data: SyncData<Rec> = emptySyncData();
   private state: SyncState = 'loading';
   private canSync: boolean;
   private loaded: Promise<void> = Promise.resolve();
@@ -70,8 +80,10 @@ export class SyncEngine implements SyncEngineLike {
   private refused = 0;
   private serverErrors = new Map<string, number>();
 
-  constructor(private readonly options: SyncEngineOptions) {
+  constructor(private readonly options: SyncEngineOptions<Rec, Row>) {
     this.canSync = options.canSync;
+    // Without an adapter the record types are the defaults (events), so this cast holds.
+    this.adapter = options.adapter ?? (eventsAdapter as unknown as SyncAdapter<Rec, Row>);
   }
 
   get pending(): number {
@@ -81,11 +93,11 @@ export class SyncEngine implements SyncEngineLike {
   start(): Promise<void> {
     this.loaded = (async () => {
       try {
-        this.data = await loadUserData(this.options.storage, this.options.userId);
+        this.data = await loadUserDataWith(this.adapter, this.options.storage, this.options.userId);
       } catch {
         // Storage is unavailable: keep an empty snapshot in memory and never overwrite what's on disk.
         this.loadFailed = true;
-        this.data = emptyUserData();
+        this.data = emptySyncData();
       }
       if (this.stopped) return;
       this.state = 'idle';
@@ -114,7 +126,7 @@ export class SyncEngine implements SyncEngineLike {
     if (canSync) void this.sync(true);
   }
 
-  async create(records: EventRecord[]): Promise<boolean> {
+  async create(records: Rec[]): Promise<boolean> {
     await this.loaded;
     if (this.stopped) return false;
     for (const record of records) {
@@ -124,7 +136,7 @@ export class SyncEngine implements SyncEngineLike {
     return this.changed();
   }
 
-  async update(record: EventRecord): Promise<void> {
+  async update(record: Rec): Promise<void> {
     await this.loaded;
     if (this.stopped) return;
     this.data.outbox = enqueue(this.data.outbox, { opId: newOpId(), kind: 'update', record }, this.inFlight);
@@ -150,7 +162,7 @@ export class SyncEngine implements SyncEngineLike {
     await this.changed();
   }
 
-  async apply(changes: EventChanges): Promise<boolean> {
+  async apply(changes: EventChanges<Rec>): Promise<boolean> {
     await this.loaded;
     if (this.stopped) return false;
     const deletedAt = this.now().toISOString();
@@ -179,7 +191,7 @@ export class SyncEngine implements SyncEngineLike {
   }
 
   /** The records and queue after an edit: deletes, then updates, then creates. */
-  private withChanges(data: UserData, changes: EventChanges, deletedAt: string): Pick<UserData, 'records' | 'outbox'> {
+  private withChanges(data: SyncData<Rec>, changes: EventChanges<Rec>, deletedAt: string): Pick<SyncData<Rec>, 'records' | 'outbox'> {
     const records = { ...data.records };
     let outbox = data.outbox;
     for (const id of changes.remove) {
@@ -198,12 +210,12 @@ export class SyncEngine implements SyncEngineLike {
     return { records, outbox };
   }
 
-  /** Stop and delete this user's events and queued changes from the phone. */
+  /** Stop and delete this user's records and queued changes from the phone. */
   async clearLocalData(): Promise<void> {
     this.stop();
     this.cleared = true;
     await this.saving;
-    await clearUserData(this.options.storage, this.options.userId);
+    await clearUserDataWith(this.adapter, this.options.storage, this.options.userId);
   }
 
   /** Send queued changes, then (when due or asked) re-fetch. Calls while one runs are folded into it. */
@@ -241,13 +253,13 @@ export class SyncEngine implements SyncEngineLike {
     if (this.data.outbox.length > 0) {
       // Mark everything as possibly sent before sending: a later delete must then reach the server.
       this.data.outbox = this.data.outbox.map(op => (op.attempted ? op : { ...op, attempted: true }));
-      const batch: OutboxOp[] = this.data.outbox;
+      const batch: SyncOp<Rec>[] = this.data.outbox;
       for (const op of batch) this.inFlight.add(op.opId);
       await this.persist();
 
-      let outcome: Awaited<ReturnType<typeof flushOutbox>>;
+      let outcome: FlushOutcome;
       try {
-        outcome = await flushOutbox(client, batch, () => !this.stopped);
+        outcome = await flushOutboxWith(this.adapter, client, batch, () => !this.stopped);
       } catch {
         for (const op of batch) this.inFlight.delete(op.opId);
         this.fail('network');
@@ -273,10 +285,10 @@ export class SyncEngine implements SyncEngineLike {
           // Probe with a full fetch; if the probe fails the server may be down — do not count.
           let probeOk = false;
           try {
-            const probe = await fetchVisibleEvents(client);
+            const probe = await fetchVisible(this.adapter, client);
             if (this.stopped) return;
             if (probe.ok) {
-              this.data.records = mergeFullFetch(this.data.records, probe.rows, pendingIds(this.data.outbox));
+              this.data.records = mergeFullFetchWith(this.adapter, this.data.records, probe.rows, pendingIds(this.data.outbox));
               this.data.lastFullSync = this.now().toISOString();
               await this.persist();
               probeOk = true;
@@ -310,9 +322,9 @@ export class SyncEngine implements SyncEngineLike {
     }
 
     if (refresh || this.refreshDue()) {
-      let pulled: Awaited<ReturnType<typeof fetchVisibleEvents>>;
+      let pulled: PullResult<Row>;
       try {
-        pulled = await fetchVisibleEvents(client);
+        pulled = await fetchVisible(this.adapter, client);
       } catch {
         this.wantRefresh = true;
         this.fail('network');
@@ -324,7 +336,7 @@ export class SyncEngine implements SyncEngineLike {
         this.fail(pulled.reason === 'auth' ? 'auth' : 'network');
         return;
       }
-      this.data.records = mergeFullFetch(this.data.records, pulled.rows, pendingIds(this.data.outbox));
+      this.data.records = mergeFullFetchWith(this.adapter, this.data.records, pulled.rows, pendingIds(this.data.outbox));
       this.data.lastFullSync = this.now().toISOString();
       await this.persist();
     }
@@ -336,9 +348,9 @@ export class SyncEngine implements SyncEngineLike {
 
   /** Storage failed at start: try again, then put the changes made since on top of what's stored. */
   private async retryLoad(): Promise<void> {
-    let stored: UserData;
+    let stored: SyncData<Rec>;
     try {
-      stored = await loadUserData(this.options.storage, this.options.userId);
+      stored = await loadUserDataWith(this.adapter, this.options.storage, this.options.userId);
     } catch {
       return;
     }
@@ -352,7 +364,7 @@ export class SyncEngine implements SyncEngineLike {
     for (const op of this.data.outbox) {
       outbox = enqueue(outbox, op, new Set());
     }
-    // Hide any event that has a delete op anywhere in the merged outbox.
+    // Hide any record that has a delete op anywhere in the merged outbox.
     for (const op of outbox) {
       if (op.kind === 'delete') delete records[op.id];
     }
@@ -389,10 +401,11 @@ export class SyncEngine implements SyncEngineLike {
 
   private subscribe(): void {
     this.channel = this.options.client
-      .channel(`events-${this.options.userId}`)
-      .on<Record<string, unknown>>('postgres_changes', { event: '*', schema: 'public', table: 'events' }, (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
+      .channel(`${this.adapter.table}-${this.options.userId}`)
+      .on<Record<string, unknown>>('postgres_changes', { event: '*', schema: 'public', table: this.adapter.table }, (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
         if (this.stopped) return;
-        this.data.records = applyRealtimeChange(
+        this.data.records = applyRealtimeChangeWith(
+          this.adapter,
           this.data.records,
           { eventType: payload.eventType, new: payload.new, old: payload.old },
           pendingIds(this.data.outbox),
@@ -419,12 +432,12 @@ export class SyncEngine implements SyncEngineLike {
   }
 
   /** Save the given snapshot after any save already under way. Resolves true when it reached storage. */
-  private save(snapshot: UserData): Promise<boolean> {
+  private save(snapshot: SyncData<Rec>): Promise<boolean> {
     if (this.cleared || this.stopped || this.loadFailed) return this.saving.then(() => false);
     this.saving = this.saving.then(() =>
       this.cleared
         ? false
-        : saveUserData(this.options.storage, this.options.userId, snapshot).then(
+        : saveUserDataWith(this.adapter, this.options.storage, this.options.userId, snapshot).then(
             () => true,
             () => false,
           ),
