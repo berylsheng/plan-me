@@ -14,7 +14,8 @@ const at = (s: Session): string => `${DAYS[s.weekday - 1]} ${formatClock(s.start
 /**
  * At most one per clash involving a session of `groupIds`; movable = placements
  * of `movableGroupIds` whose group has unplaced sessions. A move must remove
- * that clash and not raise the doc's total clash count. Never changes the doc.
+ * that clash and must not create any clash pair that wasn't already there.
+ * Never changes the doc.
  */
 export function suggest(doc: TermPlanDoc, groupIds: readonly string[], movableGroupIds: readonly string[]): Suggestion[] {
   const sessions = sessionById(doc);
@@ -31,7 +32,8 @@ export function suggest(doc: TermPlanDoc, groupIds: readonly string[], movableGr
     placementBySession.set(p.sessionId, p.id);
   }
   const clashes = problems(slots, doc.allowApart).filter((p) => p.kind === 'clash');
-  const totalBefore = clashes.length;
+  const pairKey = (p: Problem): string => `${p.a}|${p.b}`;
+  const clashPairs = new Set(clashes.map(pairKey));
 
   const found: { suggestion: Suggestion; score: Score }[] = [];
   for (const clash of clashes) {
@@ -50,9 +52,10 @@ export function suggest(doc: TermPlanDoc, groupIds: readonly string[], movableGr
       for (const to of moving.group.sessions) {
         if (placed.has(to.id)) continue;
         const after = [...rest, toSlot(to, moving.child.id)];
-        const clashesAfter = problems(after, doc.allowApart).filter((p) => p.kind === 'clash');
-        const stillClashes = clashesAfter.some((p) => [p.a, p.b].includes(to.id) && [p.a, p.b].includes(targetId));
-        if (stillClashes || clashesAfter.length > totalBefore) continue;
+        // Every clash pair after the move must already have existed; the moved
+        // session's id changes, so this also means the target clash is gone.
+        const addsClash = problems(after, doc.allowApart).some((p) => p.kind === 'clash' && !clashPairs.has(pairKey(p)));
+        if (addsClash) continue;
         const candidate = score(after, doc.allowApart);
         if (best && compareScores(candidate, best.score) >= 0) continue;
         best = {

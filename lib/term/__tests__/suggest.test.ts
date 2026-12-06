@@ -70,6 +70,16 @@ describe('suggest', () => {
     expect(suggest(plan, ['swim'], ['ballet', 'art'])).toEqual([]);
   });
 
+  it('never proposes a move that swaps the target clash for a different one', () => {
+    const art = group('art', 'Art', 'high', null, [session('art-thu', 4, '17:00', '18:00', 'Studio')]);
+    const plan = doc(
+      [ballet([session('b-thu', 4, '17:00', '18:00', 'Hall')]), swimming, art],
+      ['b-tue', 'swim-tue', 'art-thu'],
+    );
+    // Moving Ballet to Thu clears the Swimming clash but creates a Ballet-Art clash: total stays 1.
+    expect(suggest(plan, ['swim'], ['ballet'])).toEqual([]);
+  });
+
   it('never proposes a move that still clashes with the session it is meant to clear', () => {
     const plan = doc([ballet([session('b-tue-late', 2, '17:00', '17:30', 'Hall')]), swimming], ['b-tue', 'swim-tue']);
     expect(suggest(plan, ['swim'], ['ballet'])).toEqual([]);
