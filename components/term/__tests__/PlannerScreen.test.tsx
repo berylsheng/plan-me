@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { Slot } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 import React, { useState } from 'react';
@@ -9,6 +9,23 @@ import type { Child, Group, Session, TermPlanDoc, TermPlanRecord } from '@/lib/t
 import { fakePlan, fakeTermPlansValue } from '@/test-utils/fakeTermPlans';
 
 import { CALENDAR_FAILED, PlannerScreen, swapPlacement } from '../PlannerScreen';
+import type { DragDrop, Dragged, DropTarget } from '../useDragDrop';
+
+/** The planner's drag and drop, so tests can drop without a real gesture. */
+const mockDrag: { current: DragDrop | null } = { current: null };
+jest.mock('../useDragDrop', () => {
+  const actual = jest.requireActual<typeof import('../useDragDrop')>('../useDragDrop');
+  return {
+    ...actual,
+    useDragDrop: (...args: Parameters<typeof actual.useDragDrop>) => (mockDrag.current = actual.useDragDrop(...args)),
+  };
+});
+
+const mockInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual('react-native-safe-area-context'),
+  useSafeAreaInsets: () => mockInsets,
+}));
 
 const mockPlans = React.createContext<TermPlansValue | null>(null);
 jest.mock('@/context/TermPlansProvider', () => ({
@@ -309,5 +326,95 @@ describe('Planner', () => {
   it('keeps a newer plan read-only', async () => {
     renderPlanner({ ...fakePlan('p1', 2027, 2), doc: { v: 2 } });
     expect(await screen.findByText('Update Plan-Me to open this plan.')).toBeTruthy();
+  });
+});
+
+describe('Planner drag and drop', () => {
+  /** Lifts an item and drops it, as the gesture would. */
+  const drop = (dragged: Dragged, target: DropTarget) =>
+    act(() => {
+      mockDrag.current?.lift(dragged, 'Ballet (Mia)', 'source:any', 0, 0);
+      mockDrag.current?.onDrop(target);
+    });
+
+  it('places a tray session dropped on the grid', async () => {
+    const value = renderPlanner(planDoc({ groups: [ballet(1, [tue, thu])] }));
+    await screen.findByRole('button', { name: /^Still to place/ });
+    drop({ from: 'tray', sessionId: 'b2' }, { kind: 'grid' });
+    await waitFor(() => expect(value.savePlan).toHaveBeenCalledTimes(1));
+    expect(saved(value).placements.map(p => p.sessionId)).toEqual(['b2']);
+  });
+
+  it('replaces the block a tray session is dropped on', async () => {
+    const value = renderPlanner(planDoc({ groups: [ballet(1, [tue, thu])], placements: placed('b1') }));
+    await screen.findByRole('button', { name: /^Still to place/ });
+    drop({ from: 'tray', sessionId: 'b2' }, { kind: 'block', placementId: 'p-b1' });
+    await waitFor(() => expect(value.savePlan).toHaveBeenCalledTimes(1));
+    expect(saved(value).placements.map(p => p.sessionId)).toEqual(['b2']);
+  });
+
+  it('puts a block dropped on another block in its place, at its own day and time', async () => {
+    const value = renderPlanner(planDoc({ groups: [ballet(2, [tue, thu, wed])], placements: placed('b1', 'b2') }));
+    await screen.findByRole('button', { name: /^Still to place/ });
+    drop({ from: 'grid', placementId: 'p-b1' }, { kind: 'block', placementId: 'p-b2' });
+    await waitFor(() => expect(value.savePlan).toHaveBeenCalledTimes(1));
+    const doc = saved(value);
+    expect(doc.placements.map(p => p.sessionId)).toEqual(['b1']);
+    expect(sessionById(doc).get('b1')?.session).toEqual(tue);
+  });
+
+  it('sends a block dropped on the tray back to it', async () => {
+    const value = renderPlanner(planDoc({ groups: [ballet(1, [tue, thu])], placements: placed('b1') }));
+    await screen.findByRole('button', { name: /^Still to place/ });
+    drop({ from: 'grid', placementId: 'p-b1' }, { kind: 'tray' });
+    await waitFor(() => expect(value.savePlan).toHaveBeenCalledTimes(1));
+    expect(saved(value).placements).toEqual([]);
+    expect(await screen.findByRole('button', { name: 'Still to place, 2 not placed' })).toBeTruthy();
+  });
+
+  it('saves nothing when a block snaps back', async () => {
+    const value = renderPlanner(planDoc({ groups: [ballet(1, [tue, thu])], placements: placed('b1') }));
+    await screen.findByRole('button', { name: /^Still to place/ });
+    drop({ from: 'grid', placementId: 'p-b1' }, { kind: 'grid' });
+    drop({ from: 'grid', placementId: 'p-b1' }, { kind: 'block', placementId: 'p-b1' });
+    expect(value.savePlan).not.toHaveBeenCalled();
+  });
+});
+
+describe('Planner sheets', () => {
+  afterEach(() => {
+    mockInsets.bottom = 0;
+  });
+
+  it('closes the sheet a save came from', async () => {
+    const value = renderPlanner(planDoc({ groups: [ballet(1, [tue, thu])], placements: placed('b1') }));
+    fireEvent.press(await screen.findByLabelText('Ballet, Mia, Tuesday 4:00 pm to 5:00 pm, Studio One, has other times'));
+    fireEvent.press(screen.getByRole('button', { name: 'Remove from planner' }));
+    await waitFor(() => expect(value.savePlan).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove from planner' })).toBeNull());
+  });
+
+  it('keeps a sheet opened while a save was running', async () => {
+    let finish: (ok: boolean) => void = () => undefined;
+    renderPlanner(planDoc({ groups: [ballet(1, [tue, thu])], placements: placed('b1') }), {
+      savePlan: jest.fn(() => new Promise<boolean>(resolve => (finish = resolve))),
+    });
+    fireEvent.press(await screen.findByLabelText('Ballet, Mia, Tuesday 4:00 pm to 5:00 pm, Studio One, has other times'));
+    fireEvent.press(screen.getByRole('button', { name: 'Remove from planner' }));
+    fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+    await openTray();
+    fireEvent.press(screen.getByLabelText('Ballet, Mia, Thursday 5:00 pm to 6:00 pm, Studio One'));
+    expect(screen.getByRole('button', { name: 'Add to planner' })).toBeTruthy();
+    await act(async () => finish(true));
+    expect(await screen.findByRole('button', { name: 'Still to place, 2 not placed' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add to planner' })).toBeTruthy();
+  });
+
+  it('keeps the tray and sheets clear of the home indicator', async () => {
+    mockInsets.bottom = 34;
+    renderPlanner(planDoc({ groups: [ballet(1, [tue, thu])], placements: placed('b1') }));
+    expect(await screen.findByTestId('planner-dock')).toHaveStyle({ paddingBottom: 34 });
+    fireEvent.press(screen.getByLabelText('Ballet, Mia, Tuesday 4:00 pm to 5:00 pm, Studio One, has other times'));
+    expect(screen.getByTestId('sheet')).toHaveStyle({ paddingBottom: 50 });
   });
 });

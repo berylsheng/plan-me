@@ -103,15 +103,17 @@ function layout(doc: TermPlanDoc): Layout {
 type Props = {
   doc: TermPlanDoc;
   onBlockPress: (placementId: string) => void;
-  /** Wraps or replaces each block; gets the block and the default rendering of it. */
+  /** Wraps or replaces each block; gets the block and the default rendering of it, which fills the block's slot. */
   renderBlock?: (block: GridBlock, element: ReactElement) => ReactNode;
+  /** Off while something is being dragged. */
+  scrollEnabled?: boolean;
 };
 
 /**
  * The week: a column for each weekday that has any session, Mon to Sun, an hour per 60 pt from the
  * earliest start to the latest end. Overlapping blocks sit side by side; it scrolls sideways when wide.
  */
-export function WeekGrid({ doc, onBlockPress, renderBlock }: Props) {
+export function WeekGrid({ doc, onBlockPress, renderBlock, scrollEnabled = true }: Props) {
   const scheme = useColorScheme() ?? 'light';
   const colours = Colors[scheme];
   const { firstHour, hours, columns } = layout(doc);
@@ -120,7 +122,7 @@ export function WeekGrid({ doc, onBlockPress, renderBlock }: Props) {
   const hourMarks = Array.from({ length: hours + 1 }, (_, i) => firstHour + i);
 
   return (
-    <ScrollView horizontal contentContainerStyle={styles.grid}>
+    <ScrollView horizontal scrollEnabled={scrollEnabled} contentContainerStyle={styles.grid}>
       <View style={{ width: TIME_WIDTH, paddingTop: HEADER_HEIGHT, height: height + HEADER_HEIGHT }}>
         {hourMarks.map(h => (
           <Text key={h} style={[styles.hour, { top: HEADER_HEIGHT + (h - firstHour) * HOUR_HEIGHT - 7, color: colours.icon }]}>
@@ -140,15 +142,15 @@ export function WeekGrid({ doc, onBlockPress, renderBlock }: Props) {
               {column.blocks.map(({ block, lane }) => {
                 const top = toY(minutes(block.session.start));
                 const blockHeight = toY(minutes(block.session.end)) - top;
-                const element = (
-                  <Block
+                const element = <Block block={block} onPress={() => onBlockPress(block.placementId)} style={styles.fill} />;
+                return (
+                  <View
                     key={block.placementId}
-                    block={block}
-                    onPress={() => onBlockPress(block.placementId)}
                     style={[styles.placed, { top, height: blockHeight, left: lane * LANE_WIDTH + 2, width: LANE_WIDTH - 4 }]}
-                  />
+                  >
+                    {renderBlock ? renderBlock(block, element) : element}
+                  </View>
                 );
-                return renderBlock ? <React.Fragment key={block.placementId}>{renderBlock(block, element)}</React.Fragment> : element;
               })}
               {column.gaps.map(gap => (
                 <Text
@@ -173,5 +175,6 @@ const styles = StyleSheet.create({
   body: { borderLeftWidth: StyleSheet.hairlineWidth },
   line: { position: 'absolute', left: 0, right: 0, height: StyleSheet.hairlineWidth, opacity: 0.4 },
   placed: { position: 'absolute' },
+  fill: { flex: 1 },
   gap: { position: 'absolute', fontSize: 16, color: GAP_AMBER, zIndex: 1 },
 });

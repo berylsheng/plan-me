@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, type ReactElement, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { BLUE } from '@/components/auth/styles';
 import { Colors } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { placedSessionIds } from '@/lib/term/doc';
-import type { Child, Group, TermPlanDoc } from '@/lib/term/types';
+import type { Child, Group, Session, TermPlanDoc } from '@/lib/term/types';
 
 import { sessionTime, spokenSession } from './Block';
 
@@ -21,14 +21,24 @@ function groupLine(group: Group, child: Child, placedCount: number): string {
   return missing > 0 ? `${name}: ${missing} ${missing === 1 ? 'session' : 'sessions'} to add` : name;
 }
 
-type Props = { doc: TermPlanDoc; onSessionPress: (sessionId: string) => void };
+/** A session the tray lists, with its group and child. */
+export type TraySession = { session: Session; group: Group; child: Child };
+
+type Props = {
+  doc: TermPlanDoc;
+  onSessionPress: (sessionId: string) => void;
+  /** Wraps or replaces each session's button; gets the session and the default rendering of it. */
+  renderSession?: (item: TraySession, element: ReactElement) => ReactNode;
+  /** Off while something is being dragged. */
+  scrollEnabled?: boolean;
+};
 
 /**
  * "Still to place", docked at the bottom of the planner. Collapsed it shows how many sessions are
  * not placed; tapped open it takes about half the screen and lists each group with a session not on
  * the planner, those sessions beneath it.
  */
-export function Tray({ doc, onSessionPress }: Props) {
+export function Tray({ doc, onSessionPress, renderSession, scrollEnabled = true }: Props) {
   const scheme = useColorScheme() ?? 'light';
   const colours = Colors[scheme];
   const { height } = useWindowDimensions();
@@ -56,25 +66,31 @@ export function Tray({ doc, onSessionPress }: Props) {
         <Text style={[styles.summary, { color: colours.icon }]}>{`${summary} ${open ? '▾' : '▴'}`}</Text>
       </Pressable>
       {open ? (
-        <ScrollView style={{ maxHeight: height * 0.5 }} contentContainerStyle={styles.list}>
+        <ScrollView scrollEnabled={scrollEnabled} style={{ maxHeight: height * 0.5 }} contentContainerStyle={styles.list}>
           {groups.length === 0 ? <Text style={[styles.empty, { color: colours.icon }]}>Everything is on the planner.</Text> : null}
           {groups.map(({ group, child, unplaced }) => (
             <View key={group.id} style={styles.group}>
               <Text style={[styles.groupLine, { color: colours.text }]}>
                 {groupLine(group, child, group.sessions.length - unplaced.length)}
               </Text>
-              {unplaced.map(s => (
-                <Pressable
-                  key={s.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={spokenSession(group, child, s)}
-                  onPress={() => onSessionPress(s.id)}
-                  hitSlop={4}
-                  style={styles.session}
-                >
-                  <Text style={styles.sessionText}>{sessionTime(s)}</Text>
-                </Pressable>
-              ))}
+              {unplaced.map(s => {
+                const element = (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={spokenSession(group, child, s)}
+                    onPress={() => onSessionPress(s.id)}
+                    hitSlop={4}
+                    style={styles.session}
+                  >
+                    <Text style={styles.sessionText}>{sessionTime(s)}</Text>
+                  </Pressable>
+                );
+                return (
+                  <React.Fragment key={s.id}>
+                    {renderSession ? renderSession({ session: s, group, child }, element) : element}
+                  </React.Fragment>
+                );
+              })}
             </View>
           ))}
         </ScrollView>
