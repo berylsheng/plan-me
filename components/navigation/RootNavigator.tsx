@@ -28,6 +28,7 @@ export function RootNavigator() {
         <Stack.Screen name="event/[id]/edit" options={{ headerShown: false }} />
         <Stack.Screen name="term/new" options={{ title: 'New term plan' }} />
         <Stack.Screen name="term/[id]/index" options={{ title: 'Term plan' }} />
+        <Stack.Screen name="term/[id]/planner" options={{ title: 'Planner' }} />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="(auth)" options={{ headerShown: false }} />

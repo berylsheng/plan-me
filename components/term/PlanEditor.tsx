@@ -34,7 +34,8 @@ function orderedChildren(doc: TermPlanDoc): Child[] {
   return ids.map(id => byId.get(id)!);
 }
 
-function Message({ text, onBack }: { text: string; onBack: () => void }) {
+/** A full-screen line of text with a Back link, for a plan that is gone or unreadable. */
+export function Message({ text, onBack }: { text: string; onBack: () => void }) {
   return (
     <View style={styles.centre}>
       <Text style={styles.centreText}>{text}</Text>
