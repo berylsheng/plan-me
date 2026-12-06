@@ -121,6 +121,15 @@ export function TermPlansProvider({ children, storage = AsyncStorage, createEngi
     engineRef.current?.setCanSync(accessToken !== null);
   }, [accessToken]);
 
+  // Joining or leaving a family changes which shared plans this user can see: fetch them all again.
+  const familyId = family?.id ?? null;
+  const familyIdRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const previous = familyIdRef.current;
+    familyIdRef.current = familyId;
+    if (previous !== undefined && previous !== familyId) void engineRef.current?.sync(true);
+  }, [familyId]);
+
   // Back in the foreground: catch up.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {

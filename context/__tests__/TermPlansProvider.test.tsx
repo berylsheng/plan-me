@@ -33,7 +33,10 @@ class FakeTermEngine implements SyncEngineLike<TermPlanRecord> {
     this.emit();
   }
   stop() {}
-  async sync() {}
+  syncs: boolean[] = [];
+  async sync(refresh = false) {
+    this.syncs.push(refresh);
+  }
   setCanSync() {}
   emit() {
     const status: SyncStatus = { state: 'idle', pending: 0, lastSyncedAt: null };
@@ -91,11 +94,11 @@ function setup({
   termEngine = createTermEngine as (o: TermOptions) => SyncEngineLike<TermPlanRecord>,
 } = {}) {
   const fake = fakeAuthClient(fakeSession());
-  const familyValue: FamilyValue = family;
+  const current: { family: FamilyValue } = { family };
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <AuthProvider client={fake.client}>
       <EventsProvider storage={storage} createEngine={createFakeEngine}>
-        <FamilyContext.Provider value={familyValue}>
+        <FamilyContext.Provider value={current.family}>
           <TermPlansProvider storage={storage} createEngine={termEngine}>
             {children}
           </TermPlansProvider>
@@ -104,7 +107,12 @@ function setup({
     </AuthProvider>
   );
   const hook = renderHook(() => ({ plans: useTermPlans(), events: useEvents() }), { wrapper });
-  return { fake, storage, ...hook };
+  /** Show the app a different family (or none), as FamilyProvider would after joining or leaving. */
+  const setFamily = (next: FamilyValue) => {
+    current.family = next;
+    hook.rerender({});
+  };
+  return { fake, storage, setFamily, ...hook };
 }
 
 const termEngine = () => FakeTermEngine.instances[FakeTermEngine.instances.length - 1];
@@ -253,6 +261,23 @@ describe('TermPlansProvider', () => {
       expect(await result.current.plans.addToCalendar(PLAN_ID)).toEqual({ ok: false, message: 'Update Plan-Me to open this plan.' });
     });
     expect(eventsEngine().applied).toEqual([]);
+  });
+
+  it('fetches every plan again when the family changes, but not on first render', async () => {
+    const { setFamily } = setup();
+    await waitFor(() => expect(termEngine()).toBeDefined());
+    expect(termEngine().syncs).toEqual([]);
+
+    const base = fakeFamilyValue();
+    act(() => setFamily(fakeFamilyValue({ family: null })));
+    expect(termEngine().syncs).toEqual([true]);
+
+    act(() => setFamily(fakeFamilyValue({ family: { ...base.family!, id: 'fam-2' } })));
+    expect(termEngine().syncs).toEqual([true, true]);
+
+    // Same family, new value object: no extra fetch.
+    act(() => setFamily(fakeFamilyValue({ family: { ...base.family!, id: 'fam-2', name: 'Renamed' } })));
+    expect(termEngine().syncs).toEqual([true, true]);
   });
 
   it('sign-out clears the term plan storage', async () => {
