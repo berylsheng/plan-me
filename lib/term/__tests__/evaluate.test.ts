@@ -119,6 +119,16 @@ describe('problems', () => {
     expect(problems(slots, true)).toEqual([{ kind: 'gap', a: 's1', b: 's3' }]);
   });
 
+  it('a short session inside a longer one does not hide the gap after the longer one', () => {
+    // c1 Pool 16:00-18:00, c2 Pool 16:10-16:20 (inside it), c1 Gym 18:05-19:00.
+    const slots = [
+      slot('s1', 'c1', 1, '16:00', '18:00', 'Pool'),
+      slot('s2', 'c2', 1, '16:10', '16:20', 'Pool'),
+      slot('s3', 'c1', 1, '18:05', '19:00', 'Gym'),
+    ];
+    expect(problems(slots, false)).toEqual([{ kind: 'gap', a: 's1', b: 's3' }]);
+  });
+
   it('flags a short gap between different children only when apart is not allowed', () => {
     const slots = [slot('s1', 'c1', 1, '16:00', '17:00', 'Pool'), slot('s2', 'c2', 1, '17:10', '18:00', 'Studio')];
     expect(problems(slots, false)).toEqual([{ kind: 'gap', a: 's1', b: 's2' }]);

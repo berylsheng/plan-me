@@ -64,8 +64,9 @@ const orderedIds = (x: Slot, y: Slot): [string, string] =>
  * Clashes are pairwise: an overlap for the same child, or for different
  * children at different places when !allowApart.
  * Gaps are only between neighbours in the day's start order (see
- * daySequences): a non-overlapping neighbour pair under 30 minutes apart
- * (end to next start) at different places.
+ * daySequences): each slot against the one before it that ends last, when
+ * they don't overlap, are under 30 minutes apart (end to next start) and are
+ * at different places.
  */
 export function problems(slots: readonly Slot[], allowApart: boolean): Problem[] {
   const found: Problem[] = [];
@@ -82,15 +83,17 @@ export function problems(slots: readonly Slot[], allowApart: boolean): Problem[]
     }
   }
   for (const sequence of daySequences(slots, allowApart)) {
+    // Compare with the slot that ends last so far, so a short slot nested in a longer one
+    // can't hide the gap after the longer one.
+    let latest = sequence[0];
     for (let i = 1; i < sequence.length; i++) {
-      const earlier = sequence[i - 1];
       const later = sequence[i];
-      if (overlaps(earlier, later)) continue;
-      const gap = later.start - earlier.end;
-      if (gap >= 0 && gap < SHORT_GAP_MINUTES && differentPlaces(earlier, later)) {
-        const [a, b] = orderedIds(earlier, later);
+      const gap = later.start - latest.end;
+      if (!overlaps(latest, later) && gap >= 0 && gap < SHORT_GAP_MINUTES && differentPlaces(latest, later)) {
+        const [a, b] = orderedIds(latest, later);
         found.push({ kind: 'gap', a, b });
       }
+      if (later.end > latest.end) latest = later;
     }
   }
   return found.sort((p, q) => (p.a < q.a ? -1 : p.a > q.a ? 1 : p.b < q.b ? -1 : p.b > q.b ? 1 : 0));

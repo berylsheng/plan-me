@@ -91,8 +91,9 @@ export function confirmStep(doc: TermPlanDoc, newId: () => string): TermPlanDoc 
 export function replan(doc: TermPlanDoc, step: Step): TermPlanDoc {
   const from = PRIORITIES.indexOf(step.level);
   const lower = steps(doc).filter((s) => s.childId === step.childId && PRIORITIES.indexOf(s.level) > from);
-  const reopened = [step, ...lower];
-  const cleared = { ...doc, confirmed: doc.confirmed.filter((c) => !reopened.some((s) => sameStep(s, c))) };
+  // By scope and level, not by steps(doc), so a confirmation whose groups were deleted goes too.
+  const reopens = (c: Step) => c.childId === step.childId && PRIORITIES.indexOf(c.level) >= from;
+  const cleared = { ...doc, confirmed: doc.confirmed.filter((c) => !reopens(c)) };
   return unplaceGroups(cleared, lower.flatMap((s) => groupsOf(doc, s)));
 }
 

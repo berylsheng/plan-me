@@ -215,6 +215,32 @@ describe('replan', () => {
     expect(clashes(moved)).toEqual([{ kind: 'clash', a: 'b-mon-late', b: 'f-mon' }]);
     expect(moved.confirmed).toEqual(d.confirmed);
   });
+
+  it('clears a lower level confirmation even when that level has no groups left', () => {
+    const done = confirmAll(startPlanning(doc('together'), uniqueId), uniqueId);
+    expect(done.confirmed).toContainEqual({ level: 'medium', childId: null });
+    const noMedium = { ...done, groups: done.groups.filter((g) => g.id !== 'm-med') };
+    const d = replan(noMedium, { level: 'high', childId: null });
+    expect(d.confirmed).toEqual([]);
+    // A Medium group added back is solved again, not shown as confirmed.
+    const readded = confirmStep({ ...d, groups: [...d.groups, miaMedium] }, uniqueId);
+    expect(currentStep(readded)).toEqual({ level: 'medium', childId: null });
+    expect(placed(readded)).toContain('sw-wed');
+  });
+
+  it("in oneByOne mode a stale lower level confirmation is cleared only for that child", () => {
+    const base: TermPlanDoc = {
+      ...doc('oneByOne'),
+      started: true,
+      confirmed: [
+        { level: 'high', childId: 'c1' },
+        { level: 'medium', childId: 'c1' },
+        { level: 'medium', childId: 'c2' },
+      ],
+    };
+    const d = replan(base, { level: 'high', childId: 'c1' });
+    expect(d.confirmed).toEqual([{ level: 'medium', childId: 'c2' }]);
+  });
 });
 
 describe('workOutAgain', () => {

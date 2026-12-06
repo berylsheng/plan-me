@@ -280,15 +280,19 @@ export function EventsProvider({ children, storage = AsyncStorage, createEngine 
     const currentStatus = statusRef.current;
     const result = await signOut();
     if (result.ok) {
-      if (currentUserId) {
-        const claim = await activeClaim(storage, currentUserId);
-        if (claim && !claimSynced(claim, currentRecords, currentStatus)) {
-          await releaseLegacyClaim(storage, currentUserId);
+      try {
+        if (currentUserId) {
+          const claim = await activeClaim(storage, currentUserId);
+          if (claim && !claimSynced(claim, currentRecords, currentStatus)) {
+            await releaseLegacyClaim(storage, currentUserId);
+          }
         }
+        await currentEngine?.clearLocalData();
+      } finally {
+        // The other stores (term plans, family) go even if the events couldn't be cleared.
+        await forgetAll(forget);
+        if (currentUserId) await clearFamilyData(storage, currentUserId).catch(() => undefined);
       }
-      await currentEngine?.clearLocalData();
-      await forgetAll(forget);
-      if (currentUserId) await clearFamilyData(storage, currentUserId).catch(() => undefined);
     }
     return result;
   }, [signOut, userId, storage]);
@@ -317,9 +321,13 @@ export function EventsProvider({ children, storage = AsyncStorage, createEngine 
       return { ok: false, message: `${result.message} Your photo was removed.`, code: result.code };
     }
     try {
-      await currentEngine?.clearLocalData();
-      await forgetAll(forget);
-      await clearFamilyData(storage, currentUserId).catch(() => undefined);
+      try {
+        await currentEngine?.clearLocalData();
+      } finally {
+        // The other stores (term plans, family) go even if the events couldn't be cleared.
+        await forgetAll(forget);
+        await clearFamilyData(storage, currentUserId).catch(() => undefined);
+      }
       // The old pre-accounts events (if this account claimed them) can be offered to the next account.
       if (await activeClaim(storage, currentUserId).catch(() => null)) {
         await releaseLegacyClaim(storage, currentUserId).catch(() => undefined);
