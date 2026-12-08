@@ -45,7 +45,11 @@ export type TermPlanDoc = {
   started: boolean;
   confirmed: Confirmation[];
   childOrder: string[];
-  /** Keyed by placement id. A link whose series is still to be removed (its events not on this phone yet) is kept under its series id. */
+  /**
+   * Keyed by placement id. A link whose series is still to be removed (its events not on this phone
+   * yet) stays under its placement id when the placement was removed, and under its old series id
+   * when the placement's session changed. A cleared link has an empty fingerprint.
+   */
   synced: Record<string, SyncLink>;
 };
 

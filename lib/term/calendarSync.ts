@@ -75,18 +75,23 @@ function madeAs(print: string): MadeAs | null {
 
 /**
  * True only for an event still exactly as the plan made it for this link. An occurrence the user
- * edited on Home (its name, time, people or who sees it) counts as theirs, even if it kept the
- * series id, and so does any event whose id the plan wouldn't have made for its date.
+ * edited on Home (its name, time, people, family members or who sees it) counts as theirs, even if
+ * it kept the series id, and so does any event whose id the plan wouldn't have made for its date.
+ * A shared event that is now personal still counts as the plan's: the server does that to the last
+ * member's events when their family goes, and Home can't tell it apart.
  */
 function isUntouched(record: EventRecord, link: SyncLink, made: MadeAs | null): boolean {
   if (!made || record.occurrenceId !== link.seriesId) return false;
   if (record.id !== uuidV5(`${link.seriesId}/${record.dateKey}`, TERM_NAMESPACE)) return false;
   const people = record.people ?? [];
+  const visibilityAsMade =
+    record.visibility === made.visibility || (made.visibility === 'shared' && record.visibility === 'personal');
   return (
     record.name === made.name &&
     record.startTime === made.startTime &&
     record.endTime === made.endTime &&
-    record.visibility === made.visibility &&
+    visibilityAsMade &&
+    (record.memberIds ?? []).length === 0 &&
     people.length === made.people.length &&
     people.every((tag, i) => tag === made.people[i])
   );
@@ -179,7 +184,8 @@ export function planCalendar(
     return series.length > 0;
   };
   for (const [key, link] of stale) {
-    if (!clear(link)) synced[key] = link;
+    // A cleared link (no fingerprint) has nothing left to remove, so it goes.
+    if (link.fingerprint !== '' && !clear(link)) synced[key] = link;
   }
   for (const [link, placementId] of dateless) {
     // Cleared: keep the series id with no fingerprint, so a date coming back chains a new id.

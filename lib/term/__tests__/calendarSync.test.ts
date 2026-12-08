@@ -243,6 +243,7 @@ describe('planCalendar', () => {
     ['end time', { endTime: '17:30' }],
     ['people', { people: ['AZ', 'BZ'] }],
     ['visibility', { visibility: 'shared' as const }],
+    ['family members', { memberIds: ['u2'] }],
   ])('keeps an occurrence whose %s was edited on Home, even still in the series', (_, change) => {
     const first = applied(makeDoc());
     const [editedId] = Object.keys(first.records);
@@ -356,6 +357,15 @@ describe('planCalendar', () => {
     for (const r of back.result.changes.create) expect(firstIds).not.toContain(r.id);
   });
 
+  it('drops a cleared link once its placement is removed or its session comes back', () => {
+    const first = applied(makeDoc());
+    const out = applied({ ...first.doc, endDate: '2027-05-02' }, first.records);
+    expect(out.doc.synced.p1.fingerprint).toBe('');
+    expect(applied(unplace(out.doc, 'p1'), out.records).result.synced).toEqual({});
+    const back = applied({ ...out.doc, endDate: first.doc.endDate }, out.records);
+    expect(Object.keys(back.result.synced)).toEqual(['p1']);
+  });
+
   it('two phones holding the same doc still make the same ids after a change', () => {
     const first = applied(makeDoc());
     const doc = structuredClone(first.doc);
@@ -425,6 +435,18 @@ describe('planCalendar', () => {
     const { result } = applied(first.doc, first.records, true);
     expect(result.changes.remove).toHaveLength(first.result.added);
     expect(result.changes.create.every((r) => r.visibility === 'shared')).toBe(true);
+  });
+
+  it('leaving the family as its last member replaces the series once, with no duplicates', () => {
+    const first = applied(makeDoc(), {}, true);
+    // The server turns the last member's shared events personal when the family goes.
+    const demoted: Record<string, EventRecord> = {};
+    for (const [id, r] of Object.entries(first.records)) demoted[id] = { ...r, visibility: 'personal' };
+    const { result, records: after } = applied(first.doc, demoted, false);
+    expect([...result.changes.remove].sort()).toEqual(Object.keys(first.records).sort());
+    expect(result.changes.create).toHaveLength(first.result.added);
+    expect(Object.keys(after)).toHaveLength(first.result.added);
+    expect(Object.values(after).every((r) => r.visibility === 'personal')).toBe(true);
   });
 
   it('clashes counts problems of kind clash', () => {
