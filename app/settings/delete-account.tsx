@@ -5,9 +5,11 @@ import { AuthScreen } from '@/components/auth/AuthScreen';
 import { Notice } from '@/components/auth/Notice';
 import { authStyles } from '@/components/auth/styles';
 import { useEvents } from '@/context/EventsProvider';
+import { useTermPlans } from '@/context/TermPlansProvider';
 
 export default function DeleteAccountScreen() {
   const { status, deleteAccountAndForget } = useEvents();
+  const termPlans = useTermPlans();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -24,7 +26,8 @@ export default function DeleteAccountScreen() {
   };
 
   const confirm = () => {
-    const n = status.pending;
+    // Unsynced events and term plan changes are both lost.
+    const n = status.pending + termPlans.status.pending;
     const unsynced = n > 0 ? ` ${n} ${n === 1 ? "change hasn't" : "changes haven't"} synced yet and will be lost.` : '';
     Alert.alert('Delete your account?', `This can't be undone.${unsynced}`, [
       { text: 'Cancel', style: 'cancel' },

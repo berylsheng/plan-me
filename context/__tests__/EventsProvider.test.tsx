@@ -649,6 +649,39 @@ describe('EventsProvider', () => {
     expect(fake.auth.signOut).toHaveBeenCalled();
   });
 
+  it('still forgets registered stores on sign-out when clearing the events fails', async () => {
+    const { result } = setup();
+    await waitFor(() => expect(engine()).toBeDefined());
+    const forget = jest.fn(async () => {});
+    act(() => {
+      result.current.registerForget(forget);
+    });
+    engine().clearLocalData = jest.fn(async () => { throw new Error('Storage full'); });
+    await act(async () => {
+      await result.current.signOutAndForget().catch(() => undefined);
+    });
+    expect(forget).toHaveBeenCalled();
+  });
+
+  it('still forgets registered stores after deleting the account when clearing the events fails', async () => {
+    const { result, fake } = setup();
+    await waitFor(() => expect(engine()).toBeDefined());
+    (fake.client as unknown as { rpc: jest.Mock }).rpc = jest.fn(async () => ({ data: null, error: null, status: 204 }));
+    (fake.client as unknown as { storage: unknown }).storage = {
+      from: () => ({ list: async () => ({ data: [], error: null }), remove: async () => ({ data: [], error: null }) }),
+    };
+    const forget = jest.fn(async () => {});
+    act(() => {
+      result.current.registerForget(forget);
+    });
+    engine().clearLocalData = jest.fn(async () => { throw new Error('Storage full'); });
+    await act(async () => {
+      await result.current.deleteAccountAndForget().catch(() => undefined);
+    });
+    expect(forget).toHaveBeenCalled();
+    expect(fake.auth.signOut).toHaveBeenCalled();
+  });
+
   it("does not show user A's offer to user B on the first render after the switch", async () => {
     const fake = fakeAuthClient(fakeSession());
     const storage = memoryStorage({

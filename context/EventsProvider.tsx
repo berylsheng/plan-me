@@ -43,11 +43,17 @@ type EventsValue = {
   legacy: { count: number } | null;
   claimLegacy: () => Promise<void>;
   declineLegacy: () => Promise<void>;
+  /** Also run fn when sign-out or account deletion forgets this user's data. Returns a function that stops it. */
+  registerForget: (fn: () => Promise<void>) => () => void;
 };
 
 const EventsContext = createContext<EventsValue | null>(null);
 
 const defaultCreateEngine = (options: SyncEngineOptions): SyncEngineLike => new SyncEngine(options);
+
+/** Run every forget function; one that fails doesn't stop the others or the sign-out. */
+const forgetAll = (fns: (() => Promise<void>)[]): Promise<unknown> =>
+  Promise.all(fns.map(fn => Promise.resolve().then(fn).catch(() => undefined)));
 
 /** An event from the planner laid over the stored record: its fields win, who sees it stays unless given. */
 const withInput = (existing: EventRecord, event: EventInput): EventRecord => ({
@@ -93,6 +99,16 @@ export function EventsProvider({ children, storage = AsyncStorage, createEngine 
   recordsRef.current = records;
   const statusRef = useRef(status);
   statusRef.current = status;
+  // Other stores of this user's data (term plans) that forgetting must clear too.
+  const forgetRef = useRef(new Set<() => Promise<void>>());
+
+  const registerForget = useCallback((fn: () => Promise<void>) => {
+    const fns = forgetRef.current;
+    fns.add(fn);
+    return () => {
+      fns.delete(fn);
+    };
+  }, []);
 
   // Offer keyed by userId: a different user never sees a stale offer.
   const [legacyState, setLegacyState] = useState<{ userId: string; offer: { count: number } | null } | null>(null);
@@ -257,25 +273,33 @@ export function EventsProvider({ children, storage = AsyncStorage, createEngine 
 
   const signOutAndForget = useCallback(async () => {
     const currentEngine = engineRef.current;
+    // Taken now: signing out unmounts the stores that registered, but their data must still go.
+    const forget = [...forgetRef.current];
     const currentUserId = userId;
     const currentRecords = recordsRef.current;
     const currentStatus = statusRef.current;
     const result = await signOut();
     if (result.ok) {
-      if (currentUserId) {
-        const claim = await activeClaim(storage, currentUserId);
-        if (claim && !claimSynced(claim, currentRecords, currentStatus)) {
-          await releaseLegacyClaim(storage, currentUserId);
+      try {
+        if (currentUserId) {
+          const claim = await activeClaim(storage, currentUserId);
+          if (claim && !claimSynced(claim, currentRecords, currentStatus)) {
+            await releaseLegacyClaim(storage, currentUserId);
+          }
         }
+        await currentEngine?.clearLocalData();
+      } finally {
+        // The other stores (term plans, family) go even if the events couldn't be cleared.
+        await forgetAll(forget);
+        if (currentUserId) await clearFamilyData(storage, currentUserId).catch(() => undefined);
       }
-      await currentEngine?.clearLocalData();
-      if (currentUserId) await clearFamilyData(storage, currentUserId).catch(() => undefined);
     }
     return result;
   }, [signOut, userId, storage]);
 
   const deleteAccountAndForget = useCallback(async (): Promise<AuthResult> => {
     const currentEngine = engineRef.current;
+    const forget = [...forgetRef.current];
     const currentUserId = userId;
     if (!currentUserId) return { ok: false, message: 'Sign in again to do this.' };
     // Photos first: once the account is gone the app can't authenticate to Storage (ruling R4).
@@ -297,8 +321,13 @@ export function EventsProvider({ children, storage = AsyncStorage, createEngine 
       return { ok: false, message: `${result.message} Your photo was removed.`, code: result.code };
     }
     try {
-      await currentEngine?.clearLocalData();
-      await clearFamilyData(storage, currentUserId).catch(() => undefined);
+      try {
+        await currentEngine?.clearLocalData();
+      } finally {
+        // The other stores (term plans, family) go even if the events couldn't be cleared.
+        await forgetAll(forget);
+        await clearFamilyData(storage, currentUserId).catch(() => undefined);
+      }
       // The old pre-accounts events (if this account claimed them) can be offered to the next account.
       if (await activeClaim(storage, currentUserId).catch(() => null)) {
         await releaseLegacyClaim(storage, currentUserId).catch(() => undefined);
@@ -312,8 +341,8 @@ export function EventsProvider({ children, storage = AsyncStorage, createEngine 
 
   const items = useMemo(() => recordsToItems(records), [records]);
   const value = useMemo(
-    () => ({ items, records, status, addEvents, updateEvent, deleteEvents, saveEventChanges, refresh, signOutAndForget, deleteAccountAndForget, legacy, claimLegacy, declineLegacy }),
-    [items, records, status, addEvents, updateEvent, deleteEvents, saveEventChanges, refresh, signOutAndForget, deleteAccountAndForget, legacy, claimLegacy, declineLegacy],
+    () => ({ items, records, status, addEvents, updateEvent, deleteEvents, saveEventChanges, refresh, signOutAndForget, deleteAccountAndForget, legacy, claimLegacy, declineLegacy, registerForget }),
+    [items, records, status, addEvents, updateEvent, deleteEvents, saveEventChanges, refresh, signOutAndForget, deleteAccountAndForget, legacy, claimLegacy, declineLegacy, registerForget],
   );
   return <EventsContext.Provider value={value}>{children}</EventsContext.Provider>;
 }

@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text } from 'react-native';
 
 import { useEvents } from '@/context/EventsProvider';
+import { useTermPlans } from '@/context/TermPlansProvider';
 
 export function SignOutButton() {
   const { status, signOutAndForget } = useEvents();
+  const termPlans = useTermPlans();
   const [busy, setBusy] = useState(false);
 
   const signOut = async () => {
@@ -16,7 +18,8 @@ export function SignOutButton() {
   };
 
   const onPress = () => {
-    const n = status.pending;
+    // Unsynced events and term plan changes are both wiped from the phone.
+    const n = status.pending + termPlans.status.pending;
     if (n === 0) {
       void signOut();
       return;

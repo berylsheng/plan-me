@@ -1,6 +1,6 @@
 # Architecture
 
-Last updated: 14/10/2026
+Last updated: 07/12/2026
 
 ## 1. Overview
 
@@ -95,7 +95,9 @@ lib/
   events/store.ts       AsyncStorage read/write (built, Plan 4)
   events/pull.ts        Full re-fetch from server (built, Plan 4)
   events/merge.ts       Merge server rows into cache (built, Plan 4)
-  events/syncEngine.ts  One user's local-first sync: outbox, pull, Realtime, retries (built, Plan 4)
+  events/syncEngine.ts  Local-first sync of one table (events by default): outbox, pull, Realtime, retries (built, Plan 4; generic since FEAT-006)
+  sync/adapter.ts       SyncAdapter: one synced table's name, columns, storage keys and row/record conversions (built, FEAT-006)
+  events/adapter.ts     Events adapter; keys planme:events|outbox|sync:<userId> (built, FEAT-006)
   events/repeat.ts      Repeat rules and date generation (built, FEAT-004)
   events/editForm.ts    Form-to-event and event-to-form conversion (built, FEAT-004)
   notifications/        Morning summary text, 14-day schedule, setting, expo-notifications wrapper (built, FEAT-005)
@@ -109,10 +111,23 @@ lib/
   family/messages.ts    Messages for family and profile actions (built, Plan 6)
   profile/avatars.ts    Upload, replace, sign and delete profile photos (built, Plan 6)
   profile/pickAvatar.ts Photo picker, square crop, 256 × 256 JPEG (built, Plan 6)
+  term/types.ts         Term plan document: children, groups, sessions, placements, confirmations (built, FEAT-006)
+  term/doc.ts           Doc validation and pure edits (place, unplace, replace, upsert/remove) (built, FEAT-006)
+  term/rows.ts          term_plans row type and conversions (built, FEAT-006)
+  term/adapter.ts       Term plans adapter; keys planme:termplans|termoutbox|termsync:<userId> (built, FEAT-006)
+  term/termDates.ts     Built-in NZ term dates, 2026–2028 (built, FEAT-006)
+  term/validation.ts    Child, group and term-date rules (built, FEAT-006)
+  term/evaluate.ts      Clashes, short gaps and timetable scores (built, FEAT-006)
+  term/solve.ts         Best timetable for one planning step (built, FEAT-006)
+  term/stages.ts        Planning by priority: steps, Confirm, Work out again, Re-plan, Accept (built, FEAT-006)
+  term/suggest.ts       Moves of higher-priority placements that clear a clash (built, FEAT-006)
+  term/calendarSync.ts  Plan → weekly calendar events with deterministic ids; re-sync diff (built, FEAT-006)
+  term/uuidv5.ts        Name-based UUIDs for those ids (built, FEAT-006)
 context/
   AuthProvider.tsx      Session, profile (built, Plan 3)
   EventsProvider.tsx    React access to events; the planner's only data source (built, Plan 4)
   FamilyProvider.tsx    Family, members, tag → member lookup (built, Plan 5)
+  TermPlansProvider.tsx Term plans on their own SyncEngine, Add to calendar; clears its cache via EventsProvider's registerForget on sign-out and account deletion (built, FEAT-006)
 components/navigation/RootNavigator.tsx   Stack.Protected gate
 components/events/SyncBadge.tsx           Offline/pending-change status badge (built, Plan 4)
 components/events/LegacyImportPrompt.tsx  One-time prompt to import pre-account events (built, Plan 4)
@@ -128,6 +143,11 @@ components/family/FamilyScreen.tsx        Family tab UI (built, Plan 5)
 components/family/TagMappingPrompt.tsx    One-time @AZ/@GS mapping prompt (built, Plan 5)
 components/profile/ProfileForm.tsx        Name, tag and photo form (Family tab and Settings) (built, Plan 6)
 components/settings/SettingsScreen.tsx    Settings screen (built, Plan 6)
+app/(tabs)/term.tsx                       Term tab: list of term plans (built, FEAT-006)
+app/term/new.tsx                          New term plan (built, FEAT-006)
+app/term/[id]/index.tsx                   Plan editor: dates, children, groups, sessions (built, FEAT-006)
+app/term/[id]/planner.tsx                 Planner week view (built, FEAT-006)
+components/term/                          PlanList, NewPlanForm, PlanEditor, ChildForm, GroupForm, SessionRow, PlannerScreen, WeekGrid, Block, BlockMenu, Tray, StageBar, SuggestionCard, DragLayer, TextButton, useDragDrop (built, FEAT-006)
 supabase/
   migrations/*.sql      Schema, RLS policies, triggers, RPC functions
   tests/*.sql           pgTAP policy tests
@@ -142,7 +162,17 @@ flowchart LR
   Sync --> Cache[(AsyncStorage: events + outbox per user)]
   Sync <-->|INSERT creates, UPDATE edits/deletes, full re-fetch| PG[(Supabase Postgres + RLS)]
   PG -->|Realtime changes| Sync
+  UI --> TP[TermPlansProvider]
+  TP --> TSync[syncEngine + termPlansAdapter]
+  TSync --> TCache[(AsyncStorage: term plans + outbox per user)]
+  TSync <-->|term_plans| PG
+  PG -->|Realtime changes| TSync
+  TP -->|Add to calendar: one apply| EP
   Auth[AuthProvider] <--> SA[Supabase Auth]
 ```
+
+`SyncEngine` (`lib/events/syncEngine.ts`) is generic over a `SyncAdapter`: with no adapter it syncs `public.events`; `TermPlansProvider` runs a second engine with `termPlansAdapter` for `public.term_plans`. Each adapter keeps its own records, outbox and sync time in AsyncStorage.
+
+`public.term_plans` (FEAT-006) is modelled on `public.events`: personal or shared with the creator's family, the same RLS rules, a guard trigger that owns the timestamps, soft deletes, and Realtime. The plan is a versioned `jsonb` document (at most 256 KB) that the phone validates. Leaving a family and deleting an account treat term plans like events. Add to calendar writes ordinary events through `EventsProvider`.
 
 Writes go to the cache first, so the UI updates immediately. They are queued in an outbox and sent when online. The last save to reach the server wins; a full re-fetch replaces the cache with what the server returns, except events with changes still queued on the phone.

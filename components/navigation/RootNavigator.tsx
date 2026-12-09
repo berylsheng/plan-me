@@ -15,7 +15,7 @@ export function RootNavigator() {
   if (isLoading) return null;
 
   const signedIn = user !== null;
-  // Every route is public unless listed in a Stack.Protected group. New signed-in routes (family/, settings/) must go in the first group.
+  // Every route is public unless listed in a Stack.Protected group. New signed-in routes (family/, settings/, term/) must go in the first group.
   return (
     <Stack screenOptions={{ headerBackTitle: 'Back' }}>
       <Stack.Protected guard={signedIn}>
@@ -26,6 +26,9 @@ export function RootNavigator() {
         <Stack.Screen name="settings/password" options={{ title: 'Change password' }} />
         <Stack.Screen name="settings/delete-account" options={{ title: 'Delete account' }} />
         <Stack.Screen name="event/[id]/edit" options={{ headerShown: false }} />
+        <Stack.Screen name="term/new" options={{ title: 'New term plan' }} />
+        <Stack.Screen name="term/[id]/index" options={{ title: 'Term plan' }} />
+        <Stack.Screen name="term/[id]/planner" options={{ title: 'Planner' }} />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="(auth)" options={{ headerShown: false }} />

@@ -1,6 +1,6 @@
 # Features
 
-Last updated: 14/10/2026. Status values: **Built**, **In progress**, **Planned**, **Idea**. Registry IDs link to the item that tracks the work.
+Last updated: 07/12/2026. Status values: **Built**, **In progress**, **Planned**, **Idea**. Registry IDs link to the item that tracks the work.
 
 ## Built (v1.0.0, single device — not yet released)
 
@@ -66,6 +66,17 @@ Type a sentence and press Add. The placeholder shows an example with your tag an
 ### Family member tags — FEAT-002
 - `@tag` refers to a family member (2–4 letter tag, with an avatar).
 - A one-time step maps the old `@AZ`/`@GS` tags onto members.
+
+### Term planner — FEAT-006 (built; device testing next)
+- The **Term** tab lists your term plans. **New term plan** picks the term (1–4) and year; the built-in NZ term dates fill in and can be edited. A plan can be copied to a new term, or deleted (optionally removing its events from the calendar).
+- Add each child (name and tag; no account needed), then their activity groups: a name, a priority (High, Medium or Low), "all sessions" or "pick N", and the sessions, each with a day, start and end time and an optional location.
+- Planning runs by priority: High, then Medium, then Low. At each level the app works out the best timetable for that level's groups; **Confirm** keeps it and moves on, **Work out again** redoes the current level, and **Re-plan** reopens a confirmed level. Children can be planned all together or one at a time.
+- The best timetable has no clashes, then the fewest days out, then the least travel between places. Sessions that overlap for the same child are a clash, and so are overlapping sessions for different children at different places, unless the plan setting allows children to be at different places at once. Clashes show side by side in red. Back-to-back sessions at different places less than 30 minutes apart show a warning. A clash never stops you placing a session.
+- When moving a higher-priority activity to another of its own times would clear a clash, a suggestion card offers it. Nothing moves until you press **Accept**; ✕ dismisses it for that step.
+- Sessions not on the planner wait in the tray (**Still to place**). Long-press and drag a session from the tray onto the week, drag a block back to the tray, or drop one onto another block to put it in that block's place (the other goes back to the tray). Tap menus do the same without dragging: a tray session has **Add to planner**, and a block has **Remove from planner** and **Swap to another time**. A session always keeps its own day and time; "⇄" marks blocks whose group has other times to choose.
+- **Add to calendar** makes weekly events for the term's dates from the placed sessions (shared if you're in a family, otherwise personal). It first says how many events it will add and remove (or that the calendar is already up to date) and warns if clashes remain. Pressing it again brings the calendar in step with the plan: events for removed or changed placements are deleted and new ones added. It never touches events the plan didn't make, and an occurrence you've edited on Home counts as yours and stays.
+- Plans are shared with the family like shared events, change live on everyone's phone, work offline, and sync on reconnect; the latest save wins.
+- Known limits: no public holidays (events are made for every week of the term); no real travel distances (places are compared by name); built-in term dates only for 2026 to 2028, so other years need the dates typed in.
 
 ### App Store release — FEAT-003
 - Available to download from the Apple App Store. See [the release guide](../guides/app-store-release.md).
