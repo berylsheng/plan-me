@@ -24,3 +24,4 @@ Dates are dd/mm/yyyy (NZ time). Nothing has been released to the App Store yet.
 - BUG-001: Removed the unused microphone and speech-recognition permission requests.
 - BUG-006: A server error now says "Something went wrong on our side" instead of telling you to check your connection.
 - FEAT-004: Changes are kept and retried if the server is missing a newer column.
+- FEAT-006: The app always uses its light colours. In dark mode the term planner and the headers no longer turn dark while the other screens stay light.
